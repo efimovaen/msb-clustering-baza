@@ -17,6 +17,12 @@ from . import dictionaries as dic
 RULES_FILE = Path(__file__).resolve().parent.parent / "config" / "works.yaml"
 LOW = "Не выгоден на текущих данных"
 
+# Надёжность рекомендации. Уверенная работа следует из измеренных параметров самого объекта
+# (сработало правило по его признакам); работа, перенесённая только по аналогии с типовым
+# пакетом кластера, требует проверки специалистом.
+CONFIDENT = "уверенная"
+CHECK = "требует проверки"
+
 
 def load_rules(path=RULES_FILE):
     with open(path, encoding="utf-8") as f:
@@ -84,7 +90,7 @@ def rule_applies(rule, raw_row, pred_row):
 def propose(raw_row, pred_row, rules=None, verdict=None):
     """Список работ для одного объекта.
 
-    Каждая работа - словарь с полями «Работа», «Обоснование», «Источник» и «Блок».
+    Каждая работа - словарь с полями «Работа», «Обоснование», «Источник», «Блок» и «Надёжность».
     Блок «решение» - главный вывод по объекту, «работы» - что делать,
     «если объект вернут в план» - работы для объекта, который сейчас невыгоден.
     """
@@ -94,7 +100,8 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
     if pred_row["Group"] != "Model":
         work = "Проверить и исправить исходные данные" if pred_row["Group"] == "Invalid data" \
             else "Оценивать отдельно, вне модели кейса"
-        return [{"Работа": work, "Обоснование": pred_row["Reason"], "Источник": "проверка данных", "Блок": "решение"}]
+        return [{"Работа": work, "Обоснование": pred_row["Reason"], "Источник": "проверка данных", "Блок": "решение",
+                 "Надёжность": CONFIDENT}]
 
     values = text_values(pred_row)
     block = "если объект вернут в план" if verdict == LOW else "работы"
@@ -106,6 +113,7 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
             "Обоснование": "По имеющимся признакам объект заметно уступает другим кандидатам.",
             "Источник": "ранжирование",
             "Блок": "решение",
+            "Надёжность": CONFIDENT,
         }
 
     for item in rules["cluster_packages"].get(pred_row["Cluster"], []):
@@ -114,6 +122,7 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
             "Обоснование": item["why"].format(**values),
             "Источник": f"типовой пакет {pred_row['Cluster']}",
             "Блок": block,
+            "Надёжность": CHECK,
         }
 
     for rule in rules["rules"]:
@@ -126,7 +135,9 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
             # работа уже есть в пакете кластера: добавляем причину, относящуюся к этому объекту
             works[rule["id"]]["Обоснование"] += " Для этого объекта: " + why[0].lower() + why[1:]
             works[rule["id"]]["Источник"] += " + признаки объекта"
+            works[rule["id"]]["Надёжность"] = CONFIDENT  # работа кластера подтверждена признаками объекта
         else:
-            works[rule["id"]] = {"Работа": rule["work"], "Обоснование": why, "Источник": "признаки объекта", "Блок": block}
+            works[rule["id"]] = {"Работа": rule["work"], "Обоснование": why, "Источник": "признаки объекта", "Блок": block,
+                                 "Надёжность": CONFIDENT}
 
     return list(works.values())

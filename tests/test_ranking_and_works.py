@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from msb.ranking import FACTORS, LOW, NOT_RATED, PRIORITY, rank
-from msb.works import load_rules, propose
+from msb.works import CHECK, CONFIDENT, load_rules, propose
 
 from .conftest import ROOT
 
@@ -51,3 +51,14 @@ def test_works_follow_features(model, candidates):
     assert any("Кислотные" in w for w in works[382])  # карбонаты, 0,8 мД
     assert works[382][0].startswith("Не включать")  # сейчас разрабатывать невыгодно
     assert any("газа" in w for w in works[355])  # газовый объект
+
+
+def test_reliability_of_works(model, candidates):
+    r = rank(model, model.predict(candidates))
+    for i in r.index:
+        for w in propose(candidates.loc[i], r.loc[i], None, r.loc[i, "Verdict"]):
+            if w["Блок"] == "решение":
+                continue
+            # уверенная работа опирается на признаки объекта, работа только из пакета кластера требует проверки
+            expected = CONFIDENT if "признаки объекта" in w["Источник"] else CHECK
+            assert w["Надёжность"] == expected
