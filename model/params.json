@@ -1,0 +1,131 @@
+{
+  "mean": {
+    "Depth": 6780.601307189542,
+    "log_net_pay": 1.9863747752205967,
+    "NTG": 0.39407531398059364,
+    "Porosity": 17.810392156862743,
+    "log_perm": 1.7622417959790442,
+    "log_age": 2.05011234153886
+  },
+  "scale": {
+    "Depth": 3620.224964735259,
+    "log_net_pay": 0.494231309173192,
+    "NTG": 0.25795065914398857,
+    "Porosity": 7.185454477996735,
+    "log_perm": 1.1068559043435136,
+    "log_age": 0.46888099123749877
+  },
+  "ranges": {
+    "Depth": 5.432811549444217,
+    "log_net_pay": 6.2493764148797055,
+    "NTG": 3.8583124408012566,
+    "Porosity": 4.717864416761447,
+    "log_perm": 5.307882661452895,
+    "log_age": 4.423921161293445
+  },
+  "vocab": {
+    "Tectonic": [
+      "BASEMENT-I",
+      "COMPRESSION",
+      "DIAPIR",
+      "EROSION",
+      "EVAPORITE",
+      "EXTENSION",
+      "GRAVITY",
+      "INVERSION",
+      "LINKED",
+      "REACTIVATION",
+      "SHALE",
+      "STRIKE-SLIP",
+      "SYNSEDIMENTATION",
+      "TRANSPRESSION",
+      "TRANSTENSION",
+      "UPLIFT"
+    ],
+    "Structure": [
+      "BACKARC",
+      "DELTA",
+      "FOREARC",
+      "FORELAND",
+      "INTRACRATONIC",
+      "INVERSION",
+      "PASSIVE MARGIN",
+      "RIFT",
+      "SALT",
+      "SUB-SALT",
+      "SUB-THRUST",
+      "THRUST",
+      "WRENCH"
+    ]
+  },
+  "known_values": {
+    "Lithology": [
+      "CHALK",
+      "CHALKY LIMESTONE",
+      "CONGLOMERATE",
+      "DOLOMITE",
+      "DOLOMITIC LIMESTONE",
+      "LIMESTONE",
+      "LOW-RESISTIVITY SANDSTONE",
+      "SANDSTONE",
+      "SHALE",
+      "SHALY SANDSTONE",
+      "SILTSTONE",
+      "THINLY-BEDDED SANDSTONE",
+      "VOLCANICS"
+    ],
+    "Reservoir period": [
+      "CAMBRIAN",
+      "CAMBRIAN-ORDOVICIAN",
+      "CARBONIFEROUS",
+      "CARBONIFEROUS-PERMIAN",
+      "CRETACEOUS",
+      "CRETACEOUS-PALEOGENE",
+      "DEVONIAN",
+      "DEVONIAN-CARBONIFEROUS",
+      "DEVONIAN-PERMIAN",
+      "JURASSIC",
+      "JURASSIC-CRETACEOUS",
+      "MESOZOIC",
+      "NEOGENE",
+      "ORDOVICIAN",
+      "PALEOGENE",
+      "PALEOGENE-NEOGENE",
+      "PALEOZOIC",
+      "PERMIAN",
+      "PROTEROZOIC",
+      "SILURIAN",
+      "TRIASSIC",
+      "TRIASSIC-JURASSIC"
+    ],
+    "Reservoir status": [
+      "ABANDONED",
+      "CONTINUING DEVELOPMENT",
+      "DECLINING PRODUCTION",
+      "DEPLETED",
+      "DEVELOPING",
+      "MATURE PRODUCTION",
+      "NEARLY DEPLETED",
+      "PLATEAU PRODUCTION",
+      "REJUVENATING",
+      "SECOND PLATEAU PRODUTION",
+      "TEMPORARILY SHUT-IN",
+      "UNDEVELOPED",
+      "UNKNOWN"
+    ]
+  },
+  "medoid_row_ids": [
+    29,
+    11,
+    27
+  ],
+  "cluster_priority": {
+    "C1": 37.500000000000014,
+    "C2": 65.0296980105911,
+    "C3": 38.09368191721133
+  },
+  "margin_quantiles": {
+    "q10": 0.02885192567483502,
+    "q50": 0.11151523781931012
+  }
+}
