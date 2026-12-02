@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>На главную</title>
+<style>
+html, body { margin: 0; padding: 0; background: transparent; }
+button {
+  display: block; width: 100%; padding: 10px 12px; cursor: pointer;
+  border: 1px solid #d6dde5; border-radius: 10px; background: #fff;
+}
+button:hover, button:focus-visible { border-color: #0079C2; box-shadow: 0 0 0 2px rgba(0, 121, 194, .18); outline: none; }
+img { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+<!-- Кнопка с логотипом: по нажатию сообщает приложению время клика, приложение открывает главную страницу.
+     Обмен сообщениями соответствует протоколу компонентов Streamlit (postMessage в родительское окно). -->
+<button id="home" type="button" title="На главную" aria-label="На главную страницу">
+  <img src="logo.png" alt="Газпром Открытая наука">
+</button>
+<script>
+function send(type, data) {
+  window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data || {}), "*");
+}
+function fitHeight() {
+  send("streamlit:setFrameHeight", { height: document.documentElement.scrollHeight });
+}
+document.getElementById("home").addEventListener("click", function () {
+  send("streamlit:setComponentValue", { value: Date.now(), dataType: "json" });
+});
+window.addEventListener("message", function (event) {
+  if (event.data && event.data.type === "streamlit:render") fitHeight();
+});
+document.querySelector("img").addEventListener("load", fitHeight);
+window.addEventListener("resize", fitHeight);
+send("streamlit:componentReady", { apiVersion: 1 });
+</script>
+</body>
+</html>

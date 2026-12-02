@@ -6,3 +6,7 @@ font = "sans serif"
 
 [server]
 maxUploadSize = 20
+
+[browser]
+# не отправлять статистику использования в Streamlit
+gatherUsageStats = false
