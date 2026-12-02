@@ -59,6 +59,6 @@ def test_input_and_results():
     # вид для телефона и выбор объекта в работах ГРР
     at.radio(key="view").set_value("Телефон").run()
     assert not at.exception
-    box = at.selectbox(key="works_object")
-    box.select_index(len(box.options) - 1).run()
+    at.session_state["works_object"] = 5  # объект, введённый вручную
+    at.run()
     assert not at.exception
