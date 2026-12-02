@@ -25,9 +25,8 @@ from msb.works import load_rules, propose
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 
-st.set_page_config(page_title="Типизация объектов МСБ", page_icon="🛢️", layout="wide")
+st.set_page_config(page_title="Типизация объектов МСБ", layout="wide")
 
-VERDICT_ICON = {PRIORITY: "🟢", RESERVE: "🟡", LOW: "🔴", NOT_RATED: "⚪"}
 FIELD_RU = {
     "Tectonic regime": "Тектонический режим",
     "Hydrocarbon type": "Тип флюида",
@@ -153,11 +152,10 @@ def distance_chart(pred_row):
 # ---------------------------------------------------------------- страница
 model = get_model()
 
-st.title("Типизация объектов МСБ и приоритет разработки")
+st.title("Типизация объектов МСБ по геолого-промысловым параметрам")
 st.caption(
-    "Кейс «Кластеризация объектов МСБ по геолого-промысловым параметрам», Газпром Открытая наука. "
-    "Команда «База». MVP: ранжирование и работы ГРР построены на гипотезах по признакам объекта, "
-    "без экономической модели."
+    "Кейс программы «Газпром Открытая наука», команда «База». Ранжирование кандидатов и перечни работ ГРР "
+    "основаны на гипотезах, полученных из геолого-промысловых признаков объектов; экономическая оценка не выполняется."
 )
 
 tab_rank, tab_one, tab_about = st.tabs(["Ранжирование кандидатов", "Один объект", "Кластеры и метод"])
@@ -182,8 +180,8 @@ with tab_rank:
                 st.error(f"Не удалось прочитать файл: {exc}")
 
     with st.expander("Веса факторов ранжирования", expanded=False):
-        st.caption("Каждый фактор - процентиль объекта среди 306 объектов train (0–100). Балл - взвешенное среднее. "
-                   "Веса нормируются, их сумма не обязана быть 100.")
+        st.caption("Значение каждого фактора равно процентилю объекта среди 306 объектов обучающей выборки (0–100). "
+                   "Балл приоритета вычисляется как взвешенное среднее; веса нормируются, поэтому их сумма может быть любой.")
         cols = st.columns(len(FACTORS))
         weights = {f: c.slider(title, 0, 100, DEFAULT_WEIGHTS[f], 5, key=f"w_{f}")
                    for c, (f, title) in zip(cols, FACTORS.items())}
@@ -199,20 +197,20 @@ with tab_rank:
 
         counts = ranked["Verdict"].value_counts()
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric(f"{VERDICT_ICON[PRIORITY]} Приоритет", int(counts.get(PRIORITY, 0)))
-        m2.metric(f"{VERDICT_ICON[RESERVE]} Резерв", int(counts.get(RESERVE, 0)))
-        m3.metric(f"{VERDICT_ICON[LOW]} Не выгодны сейчас", int(counts.get(LOW, 0)))
-        m4.metric(f"{VERDICT_ICON[NOT_RATED]} Не оцениваются", int(counts.get(NOT_RATED, 0)))
+        m1.metric("Приоритет", int(counts.get(PRIORITY, 0)))
+        m2.metric("Резерв", int(counts.get(RESERVE, 0)))
+        m3.metric("Невыгодны на текущих данных", int(counts.get(LOW, 0)))
+        m4.metric("Не оцениваются", int(counts.get(NOT_RATED, 0)))
 
         table = pd.DataFrame(
             {
                 "Место": ranked["Rank"].map(lambda r: "" if pd.isna(r) else str(int(r))),
                 "Объект": [names[i] for i in ranked.index],
-                "Решение": [f"{VERDICT_ICON[v]} {v}" for v in ranked["Verdict"]],
+                "Решение": ranked["Verdict"],
                 "Балл": ranked["Score"].round(1),
                 "Кластер": ranked["Cluster"],
                 "Уверенность": ranked["Confidence"],
-                "Аргументы": ranked["Reasons"],
+                "Основание": ranked["Reasons"],
                 "kh, мД·ft": ranked["kh"].round(0),
                 "φh, ft": ranked["phih"].round(1),
                 "Глубина, ft": ranked["Depth"],
@@ -221,25 +219,26 @@ with tab_rank:
         )
         st.dataframe(table, hide_index=True)
         st.plotly_chart(contributions_chart(ranked, names))
-        st.caption("Пунктир: 60 баллов и выше - приоритет, 40–60 - резерв, ниже 40 - не выгоден на текущих данных. "
-                   "Объект с kh в нижних 10 % выборки не выгоден при любом балле.")
+        st.caption("Пунктирные линии соответствуют порогам решений: 60 баллов и выше — приоритет, от 40 до 60 — резерв, "
+                   "ниже 40 — объект невыгоден на текущих данных. Объект с kh в нижних 10 % выборки считается "
+                   "невыгодным независимо от балла.")
 
-        st.subheader("Предложения по работам ГРР")
+        st.subheader("Работы ГРР по объектам")
         export = []
         for idx, row in ranked.iterrows():
             place = "" if pd.isna(row["Rank"]) else f"{int(row['Rank'])}. "
-            head = f"{place}{names[idx]} - {VERDICT_ICON[row['Verdict']]} {row['Verdict']}"
+            head = f"{place}{names[idx]}: {row['Verdict'].lower()}"
             if row["Group"] == "Model":
                 head += f", {cl.title(row['Cluster'])}"
             with st.expander(head, expanded=bool(row["Rank"] == 1)):
                 if row["Warnings"]:
                     st.warning("Внимание: " + "; ".join(row["Warnings"]))
                 if row["Group"] == "Model":
-                    st.markdown(f"**Почему такое место:** {row['Reasons']}")
+                    st.markdown(f"**Основание:** {row['Reasons']}")
                 items = works_block(data.loc[idx], row, row["Verdict"])
                 export.append(
                     {"Объект": names[idx], "Место": row["Rank"], "Решение": row["Verdict"], "Балл": row["Score"],
-                     "Кластер": row["Cluster"], "Аргументы": row["Reasons"],
+                     "Кластер": row["Cluster"], "Основание": row["Reasons"],
                      "Работы": " | ".join(w["Работа"] for w in items)}
                 )
         st.download_button(
@@ -251,8 +250,8 @@ with tab_rank:
 
 # ================================================================ вкладка: один объект
 with tab_one:
-    st.write("Введите параметры объекта. Списки собраны из справочников train и test; "
-             "если нужного значения нет, выберите «Другое значение…».")
+    st.write("Введите параметры объекта. Списки значений составлены по обучающей и тестовой выборкам; если нужного "
+             "значения нет, выберите «Другое значение…» и укажите его в поле под списком.")
     values = known_values()
     default = example_candidates().iloc[0]
     with st.form("one_object"):
@@ -286,18 +285,19 @@ with tab_one:
             a.metric("Кластер", row["Cluster"])
             b.metric("Уверенность", row["Confidence"])
             c.metric("Балл приоритета", f"{row['Score']:.0f}")
-            d.metric("Решение", f"{VERDICT_ICON[row['Verdict']]} {row['Verdict']}")
+            d.metric("Решение", row["Verdict"])
             st.markdown(f"### {cl.title(row['Cluster'])}")
             st.write(cl.PROFILES[row["Cluster"]])
-            st.write(f"**Гипотеза для ГРР:** {cl.HYPOTHESES[row['Cluster']]}")
-            st.markdown(f"**Аргументы ранжирования:** {row['Reasons']}")
+            st.write(f"**Гипотеза:** {cl.HYPOTHESES[row['Cluster']]}")
+            st.markdown(f"**Основание оценки:** {row['Reasons']}")
 
             left, right = st.columns(2)
             with left:
                 st.plotly_chart(distance_chart(row))
-                st.caption(f"Отрыв от второго медоида {row['margin']:.3f}. Уверенность высокая, если отрыв не меньше "
-                           f"медианы по train ({model.params['margin_quantiles']['q50']:.3f}), низкая - если меньше "
-                           f"10-го процентиля ({model.params['margin_quantiles']['q10']:.3f}).")
+                st.caption(f"Разность расстояний до второго и ближайшего медоидов: {row['margin']:.3f}. Уверенность "
+                           f"считается высокой, если разность не меньше медианы по обучающей выборке "
+                           f"({model.params['margin_quantiles']['q50']:.3f}), и низкой, если она меньше 10-го процентиля "
+                           f"({model.params['margin_quantiles']['q10']:.3f}).")
             with right:
                 med = model.cluster_medians().loc[row["Cluster"]]
                 comp = pd.DataFrame(
@@ -313,7 +313,7 @@ with tab_one:
 
             st.subheader("Работы ГРР")
             works_block(raw.iloc[0], row, row["Verdict"])
-            st.subheader("5 ближайших аналогов из train")
+            st.subheader("Пять ближайших объектов обучающей выборки")
             st.dataframe(model.analogs(raw.iloc[0]), hide_index=True)
 
 # ================================================================ вкладка: кластеры и метод
@@ -322,33 +322,38 @@ with tab_about:
     med = model.cluster_medians()
     counts = model.ref["Cluster"].value_counts()
     for c in CLUSTER_NAMES:
-        st.markdown(f"**{cl.title(c)}** - {counts[c]} объектов train, приоритет типа "
+        st.markdown(f"**{cl.title(c)}**: {counts[c]} объектов обучающей выборки, приоритет типа "
                     f"{model.params['cluster_priority'][c]:.0f} из 100")
         st.write(cl.PROFILES[c] + " " + cl.HYPOTHESES[c])
     st.dataframe(
         med.rename(columns={"Depth": "Глубина, ft", "net_pay": "Эфф. толщина, ft", "NTG": "NTG", "Porosity": "Пористость, %",
                             "Permeability": "Проницаемость, мД", "kh": "kh, мД·ft", "phih": "φh, ft"}).round(2)
     )
-    st.subheader("Как работает инструмент")
+    st.subheader("Методика")
     st.markdown(
         """
-1. **Проверка данных.** Физически невозможные значения дают группу *Invalid data*, флюиды вне кейса
-   (битум, газогидраты) - группу *Other*. Таким объектам кластер не присваивается.
-2. **Признаки.** 9 признаков: глубина, log эффективной толщины, NTG, пористость, log проницаемости,
-   log возраста, группа пород, компоненты тектонического режима и структурной обстановки.
-3. **Тип объекта.** Расстояние Гауэра до трёх медоидов K-Medoids (PAM, k = 3), объект относится к ближайшему.
-   Уверенность - отрыв от второго медоида.
-4. **Ранжирование.** Балл 0–100: взвешенное среднее процентилей приоритета типа, kh, φh, глубины (чем глубже,
-   тем ниже) и уверенности. 60 и выше - приоритет, 40–60 - резерв, ниже 40 или kh в нижних 10 % - не выгоден
-   на текущих данных.
-5. **Работы ГРР.** Типовой пакет кластера плюс правила по признакам объекта (файл `config/works.yaml`).
+1. **Подготовка данных.** Объекты с физически невозможными значениями относятся к группе *Invalid data*,
+   объекты с флюидом вне области кейса (битум, газогидраты, CO₂) — к группе *Other*. Кластер таким объектам
+   не присваивается.
+2. **Признаки.** Используется девять признаков: глубина, логарифм эффективной толщины, доля коллектора (NTG),
+   пористость, логарифм проницаемости, логарифм возраста, группа пород, компоненты тектонического режима
+   и структурной обстановки.
+3. **Отнесение к типу.** Объект относится к кластеру ближайшего медоида по расстоянию Гауэра
+   (K-Medoids, алгоритм PAM, k = 3). Уверенность оценивается разностью расстояний до двух ближайших медоидов.
+4. **Балл приоритета.** Балл от 0 до 100 вычисляется как взвешенное среднее процентилей пяти факторов:
+   приоритета типа, kh, φh, глубины (бо́льшая глубина снижает балл) и уверенности отнесения.
+   Решение: 60 баллов и выше — приоритет, от 40 до 60 — резерв, ниже 40, а также при kh в нижних 10 %
+   выборки — объект невыгоден на текущих данных.
+5. **Работы ГРР.** Перечень состоит из типового набора работ кластера и работ, следующих из признаков
+   объекта; наборы и правила хранятся в файле `config/works.yaml`.
 """
     )
-    st.subheader("Ограничения MVP")
+    st.subheader("Ограничения")
     st.markdown(
         """
-- В данных нет затрат, цен, добычи и запасов, поэтому балл - гипотеза о выгоде по геологическим
-  признакам. Экономику объектов приложение не считает.
-- Веса факторов меняются на вкладке ранжирования, пороги 60 и 40 баллов условные.
+Выводы о затратах и доходах, балл приоритета и перечни работ являются гипотезами: в данных нет экономических
+показателей, свойств флюидов и сведений о расположении объектов. Кластеры частично перекрываются
+(коэффициент силуэта 0,216), поэтому для объектов вблизи границ применимы гипотезы соседних кластеров.
+Балл приоритета относителен, веса факторов и пороги решений заданы условно.
 """
     )
