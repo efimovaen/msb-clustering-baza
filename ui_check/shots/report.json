@@ -1,0 +1,106 @@
+{
+ "steps": [
+  {
+   "step": "первая загрузка",
+   "ok": true,
+   "ms": 1359
+  },
+  {
+   "step": "повторная загрузка",
+   "ok": true,
+   "ms": 289
+  },
+  {
+   "step": "переход к вводу",
+   "ok": true,
+   "ms": 143
+  },
+  {
+   "step": "пример",
+   "ok": true,
+   "ms": 417
+  },
+  {
+   "step": "ручной ввод",
+   "ok": true,
+   "ms": 3929
+  },
+  {
+   "step": "обновить результаты",
+   "ok": true,
+   "ms": 276
+  },
+  {
+   "step": "график",
+   "ok": true,
+   "ms": 636
+  },
+  {
+   "step": "вид для телефона",
+   "ok": true,
+   "ms": 212
+  },
+  {
+   "step": "устаревшие результаты",
+   "ok": true,
+   "ms": 965
+  },
+  {
+   "step": "кнопка-логотип",
+   "ok": true,
+   "ms": 290
+  },
+  {
+   "step": "телефон: главная",
+   "ok": true,
+   "ms": 850
+  },
+  {
+   "step": "телефон: сценарий",
+   "ok": true,
+   "ms": 2577
+  }
+ ],
+ "timings_ms": {
+  "первая загрузка главной": 1359,
+  "повторная загрузка главной": 289,
+  "переход к вводу": 143,
+  "добавление примера": 417,
+  "добавление месторождения": 169,
+  "обновить результаты (6 объектов)": 276,
+  "переключение вида": 212,
+  "обновить результаты (11 объектов)": 232,
+  "логотип: возврат на главную": 217,
+  "телефон: первая загрузка": 850
+ },
+ "console_errors": [],
+ "checks": {
+  "разметка поля выбора": "<label data-testid=\"stWidgetLabel\" class=\"st-emotion-cache-udct7b eyxlljl0\"><span aria-hidden=\"true\"><div class=\"st-emotion-cache-zxyk3f e1ctih3t0\" data-testid=\"stMarkdownContainer\"><p>Тектонический режим</p></div></span><div class=\"st-emotion-cache-7e7wz2 eyxlljl1\"><span class=\"stTooltipIcon st-emotion-cache-iq4qa0 ef3bkur1\" data-testid=\"stTooltipIcon\"><span data-testid=\"stTooltipHoverTarget\" class=\"stTooltipHoverTarget\" style=\"display: flex; flex-direction: row; justify-content: flex-end; width: auto;\"><button type=\"button\" aria-label=\"Help for Тектонический режим\" class=\"st-emotion-cache-st",
+  "подсказки при вводе COMPR": [
+   "Add: COMPR",
+   "COMPRESSION",
+   "COMPRESSION/SHALE",
+   "COMPRESSION/EROSION",
+   "COMPRESSION/EVAPORITE",
+   "COMPRESSION/EXTENSION",
+   "EXTENSION/COMPRESSION",
+   "COMPRESSION/EXTENSION/LINKED"
+  ],
+  "первое нажатие: сообщение": "Таких значений нет в данных кейса: «Литологический тип» — TEST ROCK. Если это не опечатка, нажмите «Добавить месторождение» ещё раз; иначе выберите значение из подсказок.",
+  "второе нажатие: сообщение": "Добавлено месторождение «Проверочное месторождение». Объектов в списке: 6. Чтобы включить их в рейтинг, нажмите «Обновить результаты».",
+  "форма очищена (глубина)": "",
+  "кнопки панели графика": [
+   "Download plot as a PNG"
+  ],
+  "подписи баллов на графике": [
+   "71,8",
+   "66,7",
+   "63,7",
+   "54,7",
+   "33,8",
+   "31,2"
+  ],
+  "телефон: ширина страницы": 390,
+  "телефон: карточек": 5
+ }
+}
