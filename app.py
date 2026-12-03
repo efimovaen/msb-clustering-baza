@@ -1,20 +1,25 @@
-"""Веб-приложение: тип объекта МСБ, ранжирование кандидатов и перечень работ ГРР.
+"""Веб-приложение: кластеризация объектов МСБ по геолого-промысловым параметрам, ранжирование
+кандидатов и перечень работ ГРР.
 
 Запуск на своём компьютере:  streamlit run app.py
 
 Разделы (меню слева):
   «Главная»             - цель проекта, шаблон входных данных, описание признаков, порядок работы;
-  «Ввод месторождений»  - веса факторов ранжирования, ввод параметров объекта, загрузка CSV/XLSX;
+  «Ввод месторождений»  - веса факторов, ручной ввод объекта, загрузка CSV/XLSX, список объектов;
   «Результаты»          - балл приоритета, решения и работы ГРР по объектам, выгрузка.
-Под меню две общие кнопки: «Установить ранжирование по умолчанию» и «Обновить результаты».
 
-Расчёт выполняется функциями пакета msb. Приложение ничего не записывает на диск: введённые
-объекты хранятся только в памяти текущей сессии браузера (st.session_state) и исчезают
-при перезагрузке страницы.
+Правила работы:
+  - «Добавить месторождение» переносит объект в список и очищает форму; «Очистить форму» только очищает её;
+  - результаты пересчитываются одной кнопкой «Обновить результаты» по текущему списку и текущим весам;
+    если после расчёта список или веса изменились, раздел «Результаты» показывает прежний расчёт
+    и предупреждение;
+  - «Установить ранжирование по умолчанию» возвращает веса 25, 30, 20, 15, 10 (пересчёт - той же кнопкой).
+
+Расчёт выполняют функции пакета msb. Приложение ничего не записывает на диск: список объектов
+и последний расчёт хранятся в памяти текущей сессии браузера и исчезают при перезагрузке страницы.
 """
 
 import html
-import io
 from pathlib import Path
 
 import pandas as pd
@@ -24,33 +29,16 @@ import streamlit.components.v1 as components
 
 from msb import clusters as cl
 from msb import dictionaries as dic
+from msb import report, tables
 from msb.model import CLUSTER_NAMES, ClusterModel
-from msb.ranking import DEFAULT_WEIGHTS, FACTORS, KH_FLOOR, LOW, NOT_RATED, PRIORITY, PRIORITY_MIN, RESERVE, RESERVE_MIN, rank
-from msb.works import CHECK, CONFIDENT, load_rules, propose
+from msb.ranking import DEFAULT_WEIGHTS, FACTORS, KH_FLOOR, LOW, NOT_RATED, PRIORITY, PRIORITY_MIN, RESERVE, RESERVE_MIN
+from msb.works import CHECK, CONFIDENT, load_rules
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 ASSETS = ROOT / "assets"
-
 HOME, INPUT, RESULTS = "Главная", "Ввод месторождений", "Результаты"
 PAGES = [HOME, INPUT, RESULTS]
-
-st.set_page_config(page_title="Типизация объектов МСБ", layout="wide")
-
-# Признаки входной таблицы: описание из условия кейса, тип и единицы измерения
-FEATURES = {
-    "Tectonic regime": ("Тектонический режим", "категориальный, несколько значений через «/»", "—"),
-    "Hydrocarbon type": ("Тип углеводорода", "категориальный", "—"),
-    "Reservoir status": ("Статус разработки пласта", "категориальный", "—"),
-    "Structural setting": ("Тип структуры", "категориальный, несколько значений через «/»", "—"),
-    "Reservoir period": ("Период", "категориальный", "—"),
-    "Lithology": ("Литологический тип", "категориальный", "—"),
-    "Depth": ("Глубина залегания", "числовой", "ft"),
-    "Thickness (gross average ft)": ("Общая мощность", "числовой", "ft"),
-    "Thickness (net pay average ft)": ("Эффективная мощность", "числовой", "ft"),
-    "Porosity": ("Пористость", "числовой", "%"),
-    "Permeability": ("Проницаемость", "числовой", "мД"),
-}
 FACTOR_COLORS = ["#0079C2", "#3C9BD6", "#7FBDE6", "#B06AB3", "#882485"]
 VERDICT_STYLE = {  # цвет текста и фона метки решения
     PRIORITY: ("#1B5E20", "#E3F2E5"),
@@ -58,9 +46,7 @@ VERDICT_STYLE = {  # цвет текста и фона метки решения
     LOW: ("#8E1B1B", "#FBE4E4"),
     NOT_RATED: ("#45525E", "#ECEFF2"),
 }
-
-CSS = """
-<style>
+CSS = """<style>
 .msb-h { border-left: 6px solid #0079C2; padding-left: 12px; margin: 18px 0 10px; font-size: 1.5rem;
          font-weight: 650; line-height: 1.25; color: #15233A; }
 .msb-title { font-size: clamp(1.7rem, 3.2vw, 2.5rem); font-weight: 700; line-height: 1.12; margin: 4px 0 8px; color: #15233A; }
@@ -81,8 +67,7 @@ CSS = """
 .msb-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .msb-table th { text-align: left; background: #F2F6F9; padding: 8px 10px; border-bottom: 1px solid #DCE4EB; }
 .msb-table td { padding: 8px 10px; border-bottom: 1px solid #DCE4EB; vertical-align: top; }
-.msb-table td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86rem; white-space: nowrap; }
-.msb-defaults { border: 1px solid #DCE4EB; border-radius: 12px; padding: 12px 16px; background: #FAFCFD; }
+.msb-note { border: 1px solid #DCE4EB; border-radius: 12px; padding: 12px 16px; background: #FAFCFD; margin: 10px 0; }
 .rc { border: 1px solid #DCE4EB; border-radius: 12px; padding: 12px 14px; margin: 0 0 10px; background: #fff; }
 .rc-top { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .rc-rank { color: #0079C2; font-weight: 700; }
@@ -90,9 +75,9 @@ CSS = """
 .badge { border-radius: 999px; padding: 2px 10px; font-size: .82rem; font-weight: 600; white-space: nowrap; }
 .rc-score { font-size: 1.6rem; font-weight: 700; margin: 4px 0 6px; }
 .rc-score small { font-size: .85rem; color: #526271; font-weight: 400; }
-.bar { position: relative; display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: #EEF2F5; }
-.bar span { display: block; height: 100%; }
 .bar-wrap { position: relative; }
+.bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: #EEF2F5; }
+.bar span { display: block; height: 100%; }
 .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; }
 .rc-meta { color: #526271; font-size: .88rem; margin-top: 8px; }
 .rc-why { font-size: .9rem; margin-top: 4px; }
@@ -102,269 +87,229 @@ CSS = """
 .wk.check { border-left-color: #F07D00; }
 .wk b { display: block; }
 .wk span { color: #45525E; font-size: .9rem; }
-</style>
-"""
+</style>"""
+
+st.set_page_config(page_title="Кластеризация объектов МСБ", layout="wide")
+ss = st.session_state
 
 
-# ---------------------------------------------------------------- данные и модель (читаются один раз)
+# ---------------------------------------------------------------- общие ресурсы: читаются один раз на сервер
 @st.cache_resource
 def get_model():
     return ClusterModel.load(ROOT / "model")
 
 
-@st.cache_data
+@st.cache_resource
 def get_rules():
     return load_rules()
 
 
-@st.cache_data
+@st.cache_resource
 def case_data():
     return pd.concat([pd.read_csv(DATA / f) for f in ["train.csv", "test.csv"]])
 
 
-@st.cache_data
-def example_candidates():
-    return pd.read_csv(DATA / "candidates_example.csv", index_col="row_id")
+@st.cache_resource
+def example():
+    return pd.read_csv(DATA / "candidates_example.csv").drop(columns="row_id")
 
 
-@st.cache_data
-def known_values():
-    """Значения категориальных признаков, встречавшиеся в данных кейса: из них строятся подсказки при вводе."""
-    d = case_data()
-    return {c: sorted(d[c].dropna().astype(str).str.strip().unique()) for c in dic.RAW_CATEGORICAL}
-
-
-def num(x, digits=None):
-    """Число в русской записи: пробел между разрядами, запятая перед дробной частью."""
-    if x is None or pd.isna(x):
-        return "—"
-    if digits is None:
-        digits = 2 if abs(x) < 1 else 1 if abs(x) < 10 else 0
-    return f"{x:,.{digits}f}".replace(",", " ").replace(".", ",")
-
-
-@st.cache_data
+@st.cache_resource
 def feature_table():
-    """Таблица признаков для главной страницы и для листа «Описание признаков» в шаблоне XLSX."""
-    d = case_data()
-    rows = []
-    for col, (ru, kind, unit) in FEATURES.items():
-        if col in dic.RAW_NUMERIC:
-            v = pd.to_numeric(d[col], errors="coerce")
-            v = v[v > 0]
-            values = f"медиана {num(v.median())}; от {num(v.min())} до {num(v.max())}"
-        else:
-            parts = d[col].dropna().map(dic.tokens) if "несколько" in kind else d[col].dropna().map(lambda s: (dic.norm(s),))
-            counts = parts.explode().value_counts()
-            values = f"{len(counts)} значений; чаще всего: " + ", ".join(counts.index[:3])
-        rows.append({"Признак": col, "Описание": ru, "Тип": kind, "Единицы": unit, "Значения в данных кейса": values})
-    return pd.DataFrame(rows)
+    return tables.feature_table()
 
 
-# ---------------------------------------------------------------- состояние сессии
+@st.cache_resource
+def known_values():
+    return tables.known_values(case_data())
+
+
+@st.cache_data
+def template_file(fmt):
+    return tables.to_file({"Месторождения": example(), "Описание признаков": feature_table()}, fmt, "msb_template")
+
+
+# ---------------------------------------------------------------- состояние сессии и действия кнопок
 def init_state():
-    ss = st.session_state
     ss.setdefault("page", HOME)
     ss.setdefault("weights", dict(DEFAULT_WEIGHTS))  # веса на ползунках
-    ss.setdefault("applied", dict(DEFAULT_WEIGHTS))  # веса, по которым посчитаны результаты
-    ss.setdefault("fields", [])  # введённые объекты: словари с колонками Object + исходные признаки
-    ss.setdefault("files_done", [])  # уже добавленные файлы, чтобы не добавлять их повторно
+    ss.setdefault("fields", [])  # список объектов: словари со столбцами tables.COLUMNS
+    ss.setdefault("version", 0)  # растёт при каждом изменении списка
+    ss.setdefault("report", None)  # последний расчёт (msb.report.Report)
+    ss.setdefault("upload_round", 0)  # новый номер даёт пустой загрузчик файла
+
+
+def flash(kind, text):
+    ss.flash = (kind, text)
+
+
+def show_flash():
+    if "flash" in ss:
+        kind, text = ss.pop("flash")
+        getattr(st, kind)(text)
 
 
 def go_to(page):
-    st.session_state.page = page
+    ss.page = page
+
+
+def refresh():
+    """Пересчёт результатов по текущему списку объектов и текущим весам."""
+    if not ss.fields:
+        flash("warning", "Список месторождений пуст: добавьте хотя бы один объект.")
+        ss.page = INPUT
+        return
+    if sum(ss.weights.values()) <= 0:
+        flash("error", "Все веса равны нулю: задайте хотя бы одному фактору вес больше нуля.")
+        ss.page = INPUT
+        return
+    fields = pd.DataFrame(ss.fields, columns=tables.COLUMNS)
+    ss.report = report.build(get_model(), fields, ss.weights, get_rules(), ss.version)
+    ss.pop("works_object", None)
+    ss.page = RESULTS
+
+
+def results_changes():
+    """Что изменилось после последнего расчёта (пустой список - результаты актуальны)."""
+    rep, changes = ss.report, []
+    if rep is not None and rep.version != ss.version:
+        changes.append("список месторождений")
+    if rep is not None and rep.weights != ss.weights:
+        changes.append("веса факторов")
+    return changes
 
 
 def reset_weights():
-    st.session_state.weights = dict(DEFAULT_WEIGHTS)
+    ss.weights = dict(DEFAULT_WEIGHTS)
     for f, v in DEFAULT_WEIGHTS.items():
-        st.session_state[f"w_{f}"] = v
-    st.session_state.flash = ("info", "Установлены веса по умолчанию. Нажмите «Обновить результаты», чтобы пересчитать рейтинг.")
-
-
-def apply_weights():
-    st.session_state.applied = dict(st.session_state.weights)
-    st.session_state.page = RESULTS
+        ss[f"w_{f}"] = v
+    flash("info", "Установлены веса по умолчанию. Чтобы пересчитать рейтинг, нажмите «Обновить результаты».")
 
 
 def store_weight(f):
-    st.session_state.weights[f] = st.session_state[f"w_{f}"]
+    ss.weights = {**ss.weights, f: ss[f"w_{f}"]}
 
 
-def unique_name(name):
-    names = {r["Object"] for r in st.session_state.fields}
-    base = str(name).strip() or f"Месторождение {len(st.session_state.fields) + 1}"
-    candidate, i = base, 2
-    while candidate in names:
-        candidate, i = f"{base} ({i})", i + 1
-    return candidate
+def taken_names():
+    return {r["Object"] for r in ss.fields}
 
 
-def object_names(df):
-    """Названия объектов: столбец Object/Объект, если он есть, иначе номер строки."""
-    for c in ["Object", "Объект", "Name", "Название"]:
-        if c in df.columns:
-            return df[c].fillna("").astype(str).tolist()
-    return [""] * len(df)
+def add_records(records, message):
+    ss.fields = ss.fields + records
+    ss.version += 1
+    flash("success", f"{message} Объектов в списке: {len(ss.fields)}. "
+                     "Чтобы включить их в рейтинг, нажмите «Обновить результаты».")
 
 
-def add_rows(df):
-    """Добавляет строки таблицы в список объектов сессии."""
-    for name, (_, row) in zip(object_names(df), df.iterrows()):
-        rec = {"Object": unique_name(name)}
-        for c in dic.RAW_CATEGORICAL:
-            rec[c] = dic.norm(row.get(c))
-        for c in dic.RAW_NUMERIC:
-            rec[c] = pd.to_numeric(row.get(c), errors="coerce")
-        st.session_state.fields.append(rec)
-
-
-def add_example():
-    add_rows(example_candidates())
-    st.session_state.flash = ("success", f"Добавлен пример из пяти месторождений. Всего в списке: {len(st.session_state.fields)}.")
-
-
-def add_field():
-    """Кнопка «Добавить месторождение»: проверяет форму и переносит объект в список."""
-    ss = st.session_state
-    rec, missing = {"Object": ss.get("in_name", "")}, []
-    for c in dic.RAW_CATEGORICAL:
-        v = ss.get(f"in_{c}")
-        if v is None or not str(v).strip():
-            missing.append(FEATURES[c][0])
-        else:
-            rec[c] = dic.norm(v)
-    for c in dic.RAW_NUMERIC:
-        v = ss.get(f"in_{c}")
-        if v is None:
-            missing.append(FEATURES[c][0])
-        else:
-            rec[c] = float(v)
-    if missing:
-        ss.flash = ("error", "Заполните поля: " + ", ".join(missing) + ".")
-        return
-    rec["Object"] = unique_name(rec["Object"])
-    ss.fields.append(rec)
-    ss.flash = ("success", f"Добавлено: {rec['Object']}. Всего в списке: {len(ss.fields)}.")
-    ss["in_name"] = ""
+def clear_form():
+    ss.in_name = ""
     for c in dic.RAW_COLUMNS:
         ss[f"in_{c}"] = None
 
 
+def add_field():
+    """Кнопка «Добавить месторождение»: проверка формы, перенос объекта в список, очистка формы."""
+    rec, missing = {}, []
+    for c in dic.RAW_COLUMNS:
+        value = ss.get(f"in_{c}")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            missing.append(f"«{tables.FEATURES[c][0]}»")
+        else:
+            rec[c] = dic.norm(value) if c in dic.RAW_CATEGORICAL else float(value)
+    if missing:
+        flash("error", "Месторождение не добавлено, заполните поля: " + ", ".join(missing) + ".")
+        return
+    rec["Object"] = tables.unique_name(ss.get("in_name", ""), taken_names())
+    add_records([rec], f"Добавлено месторождение «{rec['Object']}».")
+    clear_form()
+
+
+def on_upload():
+    file = ss.get(f"upload_{ss.upload_round}")
+    if file is None:
+        return
+    ss.upload_round += 1  # следующий показ загрузчика будет пустым
+    try:
+        df = tables.read_table(file.name, file.getvalue())
+    except Exception as exc:  # noqa: BLE001 - любую ошибку чтения показываем пользователю
+        flash("error", f"Не удалось прочитать файл «{file.name}»: {exc}")
+        return
+    missing = tables.missing_columns(df)
+    if missing:
+        flash("error", "В файле нет колонок: " + ", ".join(missing) + ". Используйте шаблон с главной страницы.")
+    elif df.empty:
+        flash("warning", f"В файле «{file.name}» нет строк с объектами.")
+    else:
+        add_records(tables.to_records(df, taken_names()), f"Из файла «{file.name}» добавлено объектов: {len(df)}.")
+
+
+def add_example():
+    add_records(tables.to_records(example(), taken_names()), "Добавлен пример: пять месторождений из тестовой выборки.")
+
+
 def delete_selected():
-    chosen = set(st.session_state.get("to_delete", []))
-    st.session_state.fields = [r for r in st.session_state.fields if r["Object"] not in chosen]
-    st.session_state.to_delete = []
+    chosen = set(ss.get("to_delete", []))
+    if chosen:
+        ss.fields = [r for r in ss.fields if r["Object"] not in chosen]
+        ss.version += 1
+        ss.to_delete = []
+        flash("info", f"Удалено объектов: {len(chosen)}.")
 
 
 def clear_fields():
-    st.session_state.fields = []
-    st.session_state.to_delete = []
-
-
-def fields_frame():
-    cols = ["Object"] + dic.RAW_COLUMNS
-    if not st.session_state.fields:
-        return pd.DataFrame(columns=cols)
-    df = pd.DataFrame(st.session_state.fields)[cols]
-    df.index = range(len(df))
-    return df
-
-
-def read_table(uploaded):
-    """Читает CSV (разделитель «,» или «;», UTF-8 или Windows-1251, десятичная точка или запятая) или XLSX."""
-    raw = uploaded.getvalue()
-    if uploaded.name.lower().endswith(".xlsx"):
-        df = pd.read_excel(io.BytesIO(raw))
-    else:
-        for enc in ["utf-8-sig", "cp1251"]:
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        df = pd.read_csv(io.StringIO(text), sep=None, engine="python")
-    df.columns = [str(c).strip() for c in df.columns]
-    for c in dic.RAW_NUMERIC:
-        if c in df.columns and not pd.api.types.is_numeric_dtype(df[c]):
-            df[c] = pd.to_numeric(df[c].astype(str).str.replace(" ", "").str.replace(",", "."), errors="coerce")
-    return df
-
-
-def table_file(sheets, fmt, stem):
-    """Таблицы для скачивания: CSV (первая таблица) или XLSX (все таблицы на отдельных листах)."""
-    if fmt == "CSV":
-        first = next(iter(sheets.values()))
-        return first.to_csv(index=False).encode("utf-8-sig"), f"{stem}.csv", "text/csv"
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        for name, frame in sheets.items():
-            frame.to_excel(xw, sheet_name=name, index=False)
-    return buf.getvalue(), f"{stem}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ss.fields = []
+    ss.version += 1
+    ss.to_delete = []
 
 
 def is_phone():
     """Вид по умолчанию определяется по заголовку User-Agent браузера."""
-    try:
-        agent = st.context.headers.get("User-Agent", "") or ""
-    except Exception:  # noqa: BLE001 - заголовков может не быть (например, в тестах)
-        agent = ""
+    agent = st.context.headers.get("User-Agent") or ""
     return any(k in agent for k in ("Mobi", "Android", "iPhone"))
-
-
-def show_flash():
-    if "flash" in st.session_state:
-        kind, text = st.session_state.pop("flash")
-        getattr(st, kind)(text)
 
 
 def esc(x):
     return html.escape(str(x))
 
 
-# ---------------------------------------------------------------- кнопка с логотипом (возврат на главную)
-try:
-    _logo_component = components.declare_component("logo_button", path=str(ROOT / "components" / "logo_button"))
-except Exception:  # noqa: BLE001 - без компонента показываем обычный логотип
-    _logo_component = None
+# ---------------------------------------------------------------- кнопка с логотипом: возврат на главную
+_logo = components.declare_component("logo_button", path=str(ROOT / "components" / "logo_button"))
 
 
 def logo_button():
-    value = None
-    try:
-        value = _logo_component(key="logo_button", default=None) if _logo_component else None
-    except Exception:  # noqa: BLE001
-        _logo_component_fallback()
-    if _logo_component is None:
-        _logo_component_fallback()
-    if value and value != st.session_state.get("logo_clicked"):
-        st.session_state.logo_clicked = value
-        st.session_state.page = HOME
-
-
-def _logo_component_fallback():
-    st.image(str(ASSETS / "logo_open_science.png"))
+    clicked = _logo(key="logo_button", default=None)  # время последнего нажатия
+    if clicked and clicked != ss.get("logo_clicked"):
+        ss.logo_clicked = clicked
+        ss.page = HOME
 
 
 # ---------------------------------------------------------------- главная
+def html_table(head, rows):
+    body = "".join("<tr>" + "".join(f"<td>{esc(v)}</td>" for v in r) + "</tr>" for r in rows)
+    st.markdown(f'<div class="msb-scroll"><table class="msb-table"><thead><tr>'
+                f'{"".join(f"<th>{esc(h)}</th>" for h in head)}</tr></thead><tbody>{body}</tbody></table></div>',
+                unsafe_allow_html=True)
+
+
 def page_home():
     left, right = st.columns([3, 2], vertical_alignment="center")
-    with left:
-        st.markdown('<div class="msb-title">Типизация объектов МСБ по геолого-промысловым параметрам</div>'
-                    '<div class="msb-sub">Кейс программы «Газпром Открытая наука», команда «База». Версия MVP.</div>',
-                    unsafe_allow_html=True)
-    with right:
-        a, b = st.columns([2, 1], vertical_alignment="center")
-        a.image(str(ASSETS / "logo_open_science.png"))
-        b.image(str(ASSETS / "logo_vniigaz.png"))
+    left.markdown('<div class="msb-title">Кластеризация объектов МСБ по геолого-промысловым параметрам</div>'
+                  '<div class="msb-sub">Кейс программы «Газпром Открытая наука», команда «База». Версия MVP.</div>',
+                  unsafe_allow_html=True)
+    a, b = right.columns([2, 1], vertical_alignment="center")
+    a.image(str(ASSETS / "logo_open_science.png"))
+    b.image(str(ASSETS / "logo_vniigaz.png"))
 
-    st.markdown(
-        '<div class="msb-goal"><b>Цель.</b> Выделить типовые группы нефтяных и газовых месторождений, схожих по '
-        'условиям залегания и освоения, и использовать их для поддержки решений при планировании '
-        'геологоразведочных работ.</div>', unsafe_allow_html=True)
-    st.write("Инструмент относит месторождение к одному из трёх типов (кластеров) по одиннадцати "
-             "геолого-промысловым параметрам, рассчитывает балл приоритета от 0 до 100 и предлагает перечень работ ГРР "
-             "с обоснованием. Выводы являются гипотезами: экономические показатели в расчёте не используются.")
+    st.markdown('<div class="msb-goal"><b>Цель.</b> Разработать алгоритм кластеризации объектов минерально-сырьевой базы '
+                '(нефтяных и газовых месторождений) по геолого-промысловым характеристикам для выделения типовых групп '
+                'месторождений, схожих по условиям залегания и освоения, для поддержки управленческих решений в области '
+                'планирования геологоразведочных работ.<br><br><b>Задача.</b> Разработать интерпретируемую с точки зрения '
+                'цели кейса модель кластеризации объектов МСБ.</div>', unsafe_allow_html=True)
+    st.write("Модель разбивает объекты МСБ на три кластера по 11 признакам (6 категориальных и 5 числовых) так, чтобы "
+             "объекты внутри одного кластера были более похожи друг на друга, чем на объекты из других кластеров. "
+             "Для нового месторождения приложение определяет кластер, рассчитывает балл приоритета от 0 до 100 и "
+             "предлагает перечень геологоразведочных работ с обоснованием. Отнесение к кластеру, балл и перечень работ "
+             "являются гипотезами и требуют проверки специалистами.")
     chips = "".join(f'<span class="msb-chip" style="background:{cl.COLORS[c]}">{c}: {esc(cl.NAMES[c])}</span>'
                     for c in CLUSTER_NAMES)
     st.markdown(f'<div class="msb-chips">{chips}</div>', unsafe_allow_html=True)
@@ -372,69 +317,61 @@ def page_home():
     st.markdown('<div class="msb-h">Данные для загрузки</div>', unsafe_allow_html=True)
     left, right = st.columns([1, 2], gap="large")
     with left:
-        st.write("Скачайте шаблон, заполните его параметрами своих месторождений (по строке на объект) и загрузите "
-                 "в разделе «Ввод месторождений». В шаблоне пять примеров из тестовой выборки.")
+        st.write("Данные — информация по объектам МСБ на разных этапах разработки: 6 категориальных и 5 числовых "
+                 "признаков (таблица справа). Скачайте шаблон, заполните его (строка на объект) и загрузите в разделе "
+                 "«Ввод месторождений». В шаблоне пять примеров из тестовой выборки.")
         fmt = st.radio("Формат шаблона", ["CSV", "XLSX"], horizontal=True, key="template_fmt")
-        tmpl = example_candidates().reset_index(drop=True)[["Object"] + dic.RAW_COLUMNS]
-        sheets = {"Месторождения": tmpl, "Описание признаков": feature_table()}
-        data, name, mime = table_file(sheets, fmt, "msb_template")
-        st.download_button("Скачать шаблон", data, name, mime, type="primary", width="stretch")
-        st.button("Перейти к вводу месторождений", on_click=go_to, args=(INPUT,), width="stretch")
+        st.download_button("Скачать шаблон", *template_file(fmt), type="primary", width="stretch", on_click="ignore")
+        st.button("Перейти к вводу месторождений", on_click=go_to, args=(INPUT,), width="stretch", key="to_input")
     with right:
-        rows = "".join("<tr>" + "".join(f"<td>{esc(v)}</td>" for v in r) + "</tr>"
-                       for r in feature_table().itertuples(index=False))
-        head = "".join(f"<th>{esc(h)}</th>" for h in feature_table().columns)
-        st.markdown(f'<div class="msb-scroll"><table class="msb-table"><thead><tr>{head}</tr></thead>'
-                    f'<tbody>{rows}</tbody></table></div>', unsafe_allow_html=True)
+        html_table(feature_table().columns, feature_table().itertuples(index=False))
 
     st.markdown('<div class="msb-h">Как пользоваться</div>', unsafe_allow_html=True)
     st.markdown(
         '<div class="msb-flow">'
         '<div class="msb-step"><span class="n">1</span><span class="t">Ввод месторождений</span>'
-        '<p>Задайте веса факторов ранжирования. Введите параметры объекта и нажмите «Добавить месторождение» '
-        'или загрузите файл CSV/XLSX по шаблону.</p></div>'
+        '<p>Задайте веса факторов. Введите параметры объекта и нажмите «Добавить месторождение» (форма очистится '
+        'для следующего объекта) или загрузите файл CSV/XLSX по шаблону.</p></div>'
         '<div class="msb-arrow">→</div>'
         '<div class="msb-step"><span class="n">2</span><span class="t">Обновить результаты</span>'
-        '<p>Кнопка в меню слева пересчитывает рейтинг и работы ГРР по текущим весам и открывает результаты.</p></div>'
+        '<p>Единственная кнопка пересчёта: берёт текущий список и текущие веса. Нажимайте её после каждого '
+        'изменения списка или весов.</p></div>'
         '<div class="msb-arrow">→</div>'
         '<div class="msb-step"><span class="n">3</span><span class="t">Результаты</span>'
-        '<p>Балл и решение по каждому объекту, вклад факторов, работы ГРР с разделением на уверенные и '
-        'требующие проверки, выгрузка в CSV/XLSX.</p></div>'
+        '<p>Балл и решение по каждому объекту, вклад факторов, работы ГРР, разделённые на уверенные и требующие '
+        'проверки, выгрузка в CSV/XLSX.</p></div>'
         '</div>', unsafe_allow_html=True)
-    controls = [
+    html_table(["Элемент меню слева", "Что делает"], [
         ("Логотип «Газпром Открытая наука»", "Возвращает на главную страницу."),
-        ("Меню: Главная, Ввод месторождений, Результаты", "Переход между разделами; введённые данные сохраняются."),
-        ("Установить ранжирование по умолчанию", "Возвращает веса факторов к значениям 25, 30, 20, 15 и 10."),
-        ("Обновить результаты", "Применяет текущие веса: пересчитываются балл, график, решения и работы ГРР."),
-    ]
-    rows = "".join(f"<tr><td>{esc(a)}</td><td>{esc(b)}</td></tr>" for a, b in controls)
-    st.markdown(f'<div class="msb-scroll"><table class="msb-table"><thead><tr><th>Элемент меню слева</th>'
-                f'<th>Что делает</th></tr></thead><tbody>{rows}</tbody></table></div>', unsafe_allow_html=True)
+        ("Главная, Ввод месторождений, Результаты", "Переход между разделами; список объектов и веса сохраняются."),
+        ("Установить ранжирование по умолчанию", "Возвращает веса 25, 30, 20, 15 и 10; рейтинг пересчитывается кнопкой "
+                                                 "«Обновить результаты»."),
+        ("Обновить результаты", "Пересчитывает рейтинг и работы ГРР и открывает раздел «Результаты». Если после "
+                                "расчёта изменились список или веса, раздел показывает предупреждение."),
+    ])
     weights = ", ".join(f"{FACTORS[f].lower()} — {w}" for f, w in DEFAULT_WEIGHTS.items())
-    st.markdown(
-        f'<div class="msb-defaults"><b>Настройки по умолчанию.</b> Веса факторов: {esc(weights)}. Веса нормируются, '
-        f'поэтому важно только их соотношение. Решение: {PRIORITY_MIN} баллов и выше — «Приоритет», '
-        f'от {RESERVE_MIN} до {PRIORITY_MIN} — «Резерв», ниже {RESERVE_MIN}, а также при kh в нижних {KH_FLOOR} % '
-        f'выборки — «Не выгоден на текущих данных».</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="msb-note"><b>Настройки по умолчанию.</b> Веса факторов: {esc(weights)}. Веса нормируются, '
+                f'поэтому важно только их соотношение. Решение: {PRIORITY_MIN} баллов и выше — «Приоритет», от '
+                f'{RESERVE_MIN} до {PRIORITY_MIN} — «Резерв», ниже {RESERVE_MIN}, а также при kh в нижних {KH_FLOOR} % '
+                f'выборки — «Не выгоден на текущих данных».</div>', unsafe_allow_html=True)
 
     st.markdown('<div class="msb-h">Хранение данных</div>', unsafe_allow_html=True)
     st.write("Приложение не записывает введённые данные на диск и не передаёт их во внешние сервисы. Список объектов "
-             "хранится в памяти сервера только в течение текущей сессии браузера и удаляется при перезагрузке "
-             "страницы или закрытии вкладки. Чтобы сохранить список или результаты, выгрузите их в CSV или XLSX.")
+             "и последний расчёт хранятся в памяти сервера только в течение текущей сессии браузера и удаляются при "
+             "перезагрузке страницы или закрытии вкладки. Чтобы сохранить их, выгрузите список или результаты в файл.")
 
-    with st.expander("Три типа объектов и методика"):
+    with st.expander("Кластеры и методика"):
         model = get_model()
         counts = model.ref["Cluster"].value_counts()
         for c in CLUSTER_NAMES:
-            st.markdown(f"**{cl.title(c)}**: {counts[c]} объектов обучающей выборки, приоритет типа "
+            st.markdown(f"**{cl.title(c)}**: {counts[c]} объектов обучающей выборки, приоритет кластера "
                         f"{model.params['cluster_priority'][c]:.0f} из 100.")
             st.write(cl.PROFILES[c] + " " + cl.HYPOTHESES[c])
-        st.markdown(
-            "Объект относится к кластеру ближайшего медоида по расстоянию Гауэра (K-Medoids, алгоритм PAM, k = 3) "
-            "по девяти признакам. Балл приоритета вычисляется как взвешенное среднее процентилей пяти факторов "
-            "относительно 306 объектов обучающей выборки. Объекты с физически невозможными значениями и с флюидом "
-            "вне области кейса не ранжируются. Кластеры частично перекрываются (коэффициент силуэта 0,216), поэтому "
-            "для объектов вблизи границ применимы гипотезы соседних кластеров.")
+        st.write("Объект относится к кластеру ближайшего медоида по расстоянию Гауэра (K-Medoids, алгоритм PAM, k = 3) "
+                 "по девяти признакам. Балл приоритета вычисляется как взвешенное среднее процентилей пяти факторов "
+                 "относительно 306 объектов обучающей выборки. Объекты с физически невозможными значениями и с флюидом "
+                 "вне области кейса не ранжируются. Кластеры частично перекрываются (коэффициент силуэта 0,216), "
+                 "поэтому для объектов вблизи границ применимы гипотезы соседних кластеров.")
 
 
 # ---------------------------------------------------------------- ввод месторождений
@@ -444,74 +381,58 @@ def page_input():
 
     st.subheader("1. Факторы ранжирования")
     st.caption("Значение фактора — процентиль объекта среди 306 объектов обучающей выборки (0–100). Балл приоритета "
-               "равен взвешенному среднему процентилей; веса нормируются. Новые веса применяются после нажатия "
-               "«Обновить результаты» в меню слева.")
-    cols = st.columns(len(FACTORS))
-    for col, (f, title) in zip(cols, FACTORS.items()):
-        key = f"w_{f}"
-        if key not in st.session_state:
-            st.session_state[key] = st.session_state.weights[f]
-        col.slider(title, 0, 100, step=5, key=key, on_change=store_weight, args=(f,))
-    if st.session_state.weights != st.session_state.applied:
-        st.info("Веса изменены. Нажмите «Обновить результаты», чтобы пересчитать рейтинг.")
+               "равен взвешенному среднему процентилей; веса нормируются. Новые веса применяются кнопкой "
+               "«Обновить результаты».")
+    for col, (f, title) in zip(st.columns(len(FACTORS)), FACTORS.items()):
+        if f"w_{f}" not in ss:  # ползунок снова появился на странице: берём сохранённое значение
+            ss[f"w_{f}"] = ss.weights[f]
+        col.slider(title, 0, 100, step=5, key=f"w_{f}", on_change=store_weight, args=(f,))
 
     st.subheader("2. Параметры месторождения")
-    st.caption("В категориальных полях начните вводить значение: появятся подсказки из данных кейса. "
-               "Если подходящего значения нет, введите своё и нажмите Enter.")
-    values = known_values()
-    for r in st.session_state.fields:  # значения, введённые в этой сессии, тоже попадают в подсказки
+    st.caption("В категориальных полях начните вводить значение: появятся подсказки из данных кейса и из уже "
+               "введённых объектов. Если подходящего значения нет, введите своё и нажмите Enter. После добавления "
+               "форма очищается для следующего месторождения.")
+    values = {c: list(v) for c, v in known_values().items()}
+    for r in ss.fields:
         for c in dic.RAW_CATEGORICAL:
             if r[c] and r[c] not in values[c]:
-                values[c] = sorted(values[c] + [r[c]])
-    with st.form("field_form", border=True):
+                values[c].append(r[c])
+    with st.form("field_form"):
         st.text_input("Название месторождения", key="in_name", placeholder="например, Месторождение А")
         c1, c2, c3 = st.columns(3)
         for col, box in zip(dic.RAW_CATEGORICAL, [c1, c1, c2, c2, c3, c3]):
-            ru, kind, _ = FEATURES[col]
-            box.selectbox(f"{ru} ({col})", values[col], index=None, key=f"in_{col}", accept_new_options=True,
+            ru, kind, _ = tables.FEATURES[col]
+            box.selectbox(f"{ru} ({col})", sorted(values[col]), index=None, key=f"in_{col}", accept_new_options=True,
                           placeholder="начните вводить значение", help=f"Признак {col}: {kind}.")
-        boxes = st.columns(len(dic.RAW_NUMERIC))
-        for col, box in zip(dic.RAW_NUMERIC, boxes):
-            ru, _, unit = FEATURES[col]
-            box.number_input(f"{ru}, {unit}", min_value=0.0, value=None, step=1.0, format="%.2f", key=f"in_{col}",
-                             placeholder="число")
-        st.form_submit_button("Добавить месторождение", type="primary", on_click=add_field, key="add_field")
+        for col, box in zip(dic.RAW_NUMERIC, st.columns(len(dic.RAW_NUMERIC))):
+            ru, _, unit = tables.FEATURES[col]
+            box.number_input(ru, min_value=0.0, value=None, step=1.0, format="%.2f", key=f"in_{col}",
+                             placeholder="число", help=f"Признак {col}, значение {unit}.")
+        a, b = st.columns(2)
+        a.form_submit_button("Добавить месторождение", type="primary", on_click=add_field, key="add_field", width="stretch")
+        b.form_submit_button("Очистить форму", on_click=clear_form, key="clear_form", width="stretch")
 
     st.subheader("3. Загрузка из файла")
-    uploaded = st.file_uploader("Загрузить CSV/XLSX с колонками как в шаблоне (колонка Object с названием — по желанию)",
-                                type=["csv", "xlsx"], key="upload")
-    if uploaded is not None:
-        file_key = getattr(uploaded, "file_id", None) or f"{uploaded.name}:{uploaded.size}"
-        if file_key not in st.session_state.files_done:
-            st.session_state.files_done.append(file_key)
-            try:
-                df = read_table(uploaded)
-            except Exception as exc:  # noqa: BLE001 - любую ошибку чтения показываем пользователю
-                st.error(f"Не удалось прочитать файл: {exc}")
-            else:
-                missing = [c for c in dic.RAW_COLUMNS if c not in df.columns]
-                if missing:
-                    st.error("В файле нет колонок: " + ", ".join(missing) + ". Используйте шаблон с главной страницы.")
-                else:
-                    add_rows(df)
-                    st.success(f"Из файла добавлено объектов: {len(df)}. Всего в списке: {len(st.session_state.fields)}.")
+    st.file_uploader("CSV или XLSX с колонками как в шаблоне (колонка Object с названием — по желанию). Объекты "
+                     "из файла добавляются к списку.", type=["csv", "xlsx"], key=f"upload_{ss.upload_round}",
+                     on_change=on_upload)
     st.button("Добавить пример: 5 месторождений из тестовой выборки", on_click=add_example, key="add_example")
 
-    st.subheader("Список месторождений")
-    df = fields_frame()
-    if df.empty:
+    st.subheader("4. Список месторождений")
+    if not ss.fields:
         st.caption("Список пуст. Добавьте месторождение вручную, из файла или пример.")
         return
-    view = df.rename(columns={"Object": "Месторождение"} | {c: FEATURES[c][0] for c in dic.RAW_COLUMNS})
-    st.dataframe(view, hide_index=True)
+    fields = pd.DataFrame(ss.fields, columns=tables.COLUMNS)
+    names = {"Object": "Месторождение"} | {c: tables.FEATURES[c][0] for c in dic.RAW_COLUMNS}
+    st.dataframe(fields.rename(columns=names), hide_index=True)
     a, b = st.columns([3, 1], vertical_alignment="bottom")
-    a.multiselect("Удалить из списка", df["Object"].tolist(), key="to_delete", placeholder="выберите объекты")
-    b.button("Удалить выбранные", on_click=delete_selected, width="stretch")
+    a.multiselect("Удалить из списка", fields["Object"].tolist(), key="to_delete", placeholder="выберите объекты")
+    b.button("Удалить выбранные", on_click=delete_selected, width="stretch", key="delete")
     a, b, c = st.columns(3)
-    a.button("Показать результаты", on_click=apply_weights, type="primary", width="stretch", key="show_results")
-    data, name, mime = table_file({"Месторождения": df}, "CSV", "msb_fields")
-    b.download_button("Сохранить список (CSV)", data, name, mime, width="stretch")
-    c.button("Очистить список", on_click=clear_fields, width="stretch")
+    a.button("Обновить результаты", on_click=refresh, type="primary", width="stretch", key="refresh_input")
+    b.download_button("Сохранить список (CSV)", *tables.to_file({"Месторождения": fields}, "CSV", "msb_fields"),
+                      width="stretch", on_click="ignore")
+    c.button("Очистить список", on_click=clear_fields, width="stretch", key="clear_list")
 
 
 # ---------------------------------------------------------------- результаты
@@ -520,18 +441,18 @@ def badge(verdict):
     return f'<span class="badge" style="color:{color};background:{bg}">{esc(verdict)}</span>'
 
 
-def pc_chart(ranked, names):
-    """График для компьютера: вклад факторов в балл, итоговый балл подписан у конца столбца.
-    Масштабирование, перетаскивание и скрытие факторов отключены; оставлено сохранение в PNG."""
-    rated = ranked[ranked["Group"] == "Model"]
-    labels = [f"{int(rank_)}. {names[i]}" for i, rank_ in zip(rated.index, rated["Rank"])]
+def pc_chart(rep):
+    """График для компьютера: вклад факторов и итоговый балл у конца столбца. Масштабирование,
+    перетаскивание и скрытие факторов отключены; на панели оставлено сохранение в PNG."""
+    rated = rep.ranked[rep.ranked["Group"] == "Model"]
+    labels = [f"{s['Место']}. {s['Объект']}" for _, s in rep.summary.loc[rated.index].iterrows()]
     fig = go.Figure()
     for (f, title), color in zip(FACTORS.items(), FACTOR_COLORS):
         fig.add_bar(y=labels, x=rated[f"contrib_{f}"], name=title, orientation="h", marker_color=color,
                     hovertemplate="%{y}<br>" + title + ": %{x:.1f}<extra></extra>")
-    fig.add_trace(go.Scatter(x=rated["Score"] + 1.5, y=labels, mode="text", showlegend=False, hoverinfo="skip",
-                             text=[num(s, 1) for s in rated["Score"]], textposition="middle right",
-                             textfont=dict(size=14, color="#15233A")))
+    fig.add_scatter(x=rated["Score"] + 1.5, y=labels, mode="text", showlegend=False, hoverinfo="skip",
+                    text=[tables.num(s, 1) for s in rated["Score"]], textposition="middle right",
+                    textfont=dict(size=14, color="#15233A"))
     fig.add_vline(x=PRIORITY_MIN, line_dash="dot", line_color="#2E7D32")
     fig.add_vline(x=RESERVE_MIN, line_dash="dot", line_color="#C62828")
     fig.update_layout(
@@ -540,31 +461,33 @@ def pc_chart(ranked, names):
         yaxis=dict(autorange="reversed", fixedrange=True),
         legend=dict(orientation="h", y=1.02, x=0, yanchor="bottom", itemclick=False, itemdoubleclick=False),
     )
-    config = {"displaylogo": False, "modeBarButtons": [["toImage"]], "scrollZoom": False, "doubleClick": False,
-              "toImageButtonOptions": {"format": "png", "filename": "msb_ranking", "scale": 2}}
-    st.plotly_chart(fig, config=config)
+    return fig
 
 
-def phone_cards(ranked, names):
-    """Вид для телефона: карточка на объект с баллом и полосой вкладов, без интерактивного графика."""
+PLOT_CONFIG = {"displaylogo": False, "modeBarButtons": [["toImage"]], "scrollZoom": False, "doubleClick": False,
+               "toImageButtonOptions": {"format": "png", "filename": "msb_ranking", "scale": 2}}
+
+
+def phone_cards(rep):
+    """Вид для телефона: карточка на объект с баллом и полосой вкладов вместо интерактивного графика."""
     legend = "".join(f'<span><i style="background:{c}"></i>{esc(t)}</span>' for t, c in zip(FACTORS.values(), FACTOR_COLORS))
     cards = [f'<div class="legend">{legend}</div>']
-    for idx, row in ranked.iterrows():
-        place = "" if pd.isna(row["Rank"]) else f'<span class="rc-rank">{int(row["Rank"])}</span>'
-        top = f'<div class="rc-top">{place}<span class="rc-name">{esc(names[idx])}</span>{badge(row["Verdict"])}</div>'
+    marks = (f'<span class="mark" style="left:{RESERVE_MIN}%;background:#C62828"></span>'
+             f'<span class="mark" style="left:{PRIORITY_MIN}%;background:#2E7D32"></span>')
+    for idx, row in rep.ranked.iterrows():
+        s = rep.summary.loc[idx]
+        place = f'<span class="rc-rank">{s["Место"]}</span>' if s["Место"] else ""
+        top = f'<div class="rc-top">{place}<span class="rc-name">{esc(s["Объект"])}</span>{badge(row["Verdict"])}</div>'
         if row["Group"] != "Model":
             cards.append(f'<div class="rc">{top}<div class="rc-why">{esc(row["Reason"])}. Кластер не присваивается.</div></div>')
             continue
         segments = "".join(f'<span style="width:{row[f"contrib_{f}"]:.2f}%;background:{c}"></span>'
                            for f, c in zip(FACTORS, FACTOR_COLORS))
-        marks = (f'<span class="mark" style="left:{RESERVE_MIN}%;background:#C62828"></span>'
-                 f'<span class="mark" style="left:{PRIORITY_MIN}%;background:#2E7D32"></span>')
-        cards.append(
-            f'<div class="rc">{top}<div class="rc-score">{num(row["Score"], 1)} <small>из 100</small></div>'
-            f'<div class="bar-wrap"><div class="bar">{segments}</div>{marks}</div>'
-            f'<div class="rc-meta">Кластер {esc(row["Cluster"])}, уверенность отнесения {esc(row["Confidence"])}</div>'
-            f'<div class="rc-why">{esc(row["Reasons"])}</div></div>')
-    st.markdown("".join(cards), unsafe_allow_html=True)
+        cards.append(f'<div class="rc">{top}<div class="rc-score">{tables.num(row["Score"], 1)} <small>из 100</small></div>'
+                     f'<div class="bar-wrap"><div class="bar">{segments}</div>{marks}</div>'
+                     f'<div class="rc-meta">Кластер {esc(row["Cluster"])}, уверенность отнесения {esc(row["Confidence"])}</div>'
+                     f'<div class="rc-why">{esc(row["Reasons"])}</div></div>')
+    return "".join(cards)
 
 
 def work_items(items, cls):
@@ -575,117 +498,86 @@ def work_items(items, cls):
                         for w in items), unsafe_allow_html=True)
 
 
+def cached(rep, key, make):
+    """Графики и файлы строятся при первом показе и хранятся вместе с расчётом."""
+    if key not in rep.cache:
+        rep.cache[key] = make()
+    return rep.cache[key]
+
+
 def page_results():
     st.markdown('<div class="msb-h">Результаты</div>', unsafe_allow_html=True)
     show_flash()
-    df = fields_frame()
-    if df.empty:
-        st.info("Список месторождений пуст.")
-        st.button("Перейти к вводу месторождений", on_click=go_to, args=(INPUT,), type="primary")
+    rep = ss.report
+    if rep is None:
+        st.info("Результаты ещё не рассчитаны. Добавьте месторождения и нажмите «Обновить результаты».")
+        st.button("Обновить результаты", on_click=refresh, type="primary", key="refresh_results")
         return
-    if st.session_state.weights != st.session_state.applied:
-        st.info("Веса факторов изменены, но ещё не применены. Нажмите «Обновить результаты» в меню слева.")
-
-    model = get_model()
-    try:
-        pred = model.predict(df)
-        ranked = rank(model, pred, st.session_state.applied)
-    except ValueError as exc:
-        st.error(str(exc))
-        return
-    names = df["Object"]
+    changes = results_changes()
+    if changes:
+        st.warning(f"После расчёта изменились {' и '.join(changes)}. Ниже показан прежний расчёт.")
+        st.button("Обновить результаты", on_click=refresh, type="primary", key="refresh_results")
+    ranked, summary = rep.ranked, rep.summary
 
     counts = ranked["Verdict"].value_counts()
-    m = st.columns(4)
-    for box, verdict, label in zip(m, [PRIORITY, RESERVE, LOW, NOT_RATED],
+    for box, verdict, label in zip(st.columns(4), [PRIORITY, RESERVE, LOW, NOT_RATED],
                                    ["Приоритет", "Резерв", "Невыгодны на текущих данных", "Не оцениваются"]):
         box.metric(label, int(counts.get(verdict, 0)))
 
     st.subheader("Балл приоритета")
-    if "view" not in st.session_state:
-        st.session_state.view = "Телефон" if is_phone() else "Компьютер"
+    if "view" not in ss:
+        ss.view = "Телефон" if is_phone() else "Компьютер"
     view = st.radio("Вид", ["Компьютер", "Телефон"], horizontal=True, key="view",
-                    help="Вид для телефона показывает карточки объектов вместо интерактивного графика.")
+                    help="Вид для телефона показывает карточки объектов вместо графика.")
     if view == "Компьютер":
         if (ranked["Group"] == "Model").any():
-            pc_chart(ranked, names)
+            st.plotly_chart(cached(rep, "figure", lambda: pc_chart(rep)), config=PLOT_CONFIG)
             st.caption(f"Пунктирные линии — пороги решений: {PRIORITY_MIN} баллов и выше — приоритет, от {RESERVE_MIN} "
                        f"до {PRIORITY_MIN} — резерв, ниже {RESERVE_MIN} — объект невыгоден на текущих данных. Объект с kh "
                        f"в нижних {KH_FLOOR} % выборки считается невыгодным независимо от балла.")
-        table = pd.DataFrame({
-            "Место": ranked["Rank"].map(lambda r: "" if pd.isna(r) else str(int(r))),
-            "Объект": [names[i] for i in ranked.index],
-            "Решение": ranked["Verdict"],
-            "Балл": ranked["Score"].round(1),
-            "Кластер": ranked["Cluster"],
-            "Уверенность": ranked["Confidence"],
-            "Основание": ranked["Reasons"],
-        })
+        table = summary[["Место", "Объект", "Решение", "Балл"]].assign(
+            Кластер=ranked["Cluster"], Уверенность=ranked["Confidence"], Основание=summary["Основание"])
         st.dataframe(table, hide_index=True)
     else:
-        phone_cards(ranked, names)
+        st.markdown(cached(rep, "cards", lambda: phone_cards(rep)), unsafe_allow_html=True)
         st.caption(f"Отметки на полосе — пороги решений {RESERVE_MIN} и {PRIORITY_MIN} баллов.")
 
-    # ---------------- работы ГРР
     st.subheader("Работы ГРР по объектам")
     st.caption("Уверенные работы следуют из параметров самого объекта (сработало правило по его признакам). "
-               "Работы, требующие проверки, перенесены из типового пакета кластера по аналогии с похожими объектами.")
-    works, summary, export = {}, [], []
-    for idx, row in ranked.iterrows():
-        verdict = row["Verdict"] if row["Group"] == "Model" else None
-        items = propose(df.loc[idx], row, get_rules(), verdict)
-        works[idx] = items
-        rest = [w for w in items if w["Блок"] != "решение"]
-        decision = [w for w in items if w["Блок"] == "решение"]
-        summary.append({
-            "Место": "" if pd.isna(row["Rank"]) else str(int(row["Rank"])),
-            "Объект": names[idx], "Решение": row["Verdict"],
-            "Уверенные": sum(w["Надёжность"] == CONFIDENT for w in rest),
-            "Требуют проверки": sum(w["Надёжность"] == CHECK for w in rest),
-            "Главное": (decision or rest or [{"Работа": "—"}])[0]["Работа"],
-        })
-        for w in items:
-            export.append({"Место": row["Rank"], "Объект": names[idx], "Решение": row["Verdict"],
-                           "Балл": round(row["Score"], 1) if pd.notna(row["Score"]) else None, "Кластер": row["Cluster"],
-                           "Уверенность отнесения": row["Confidence"], "Блок": w["Блок"], "Надёжность": w["Надёжность"],
-                           "Работа": w["Работа"], "Обоснование": w["Обоснование"]})
-    st.dataframe(pd.DataFrame(summary), hide_index=True)
-
-    labels = {idx: f"{s['Место'] + '. ' if s['Место'] else ''}{names[idx]} — {row['Verdict'].lower()}"
-              for (idx, row), s in zip(ranked.iterrows(), summary)}
+               "Работы, требующие проверки, перенесены из пакета работ кластера по аналогии с похожими объектами.")
+    st.dataframe(summary[["Место", "Объект", "Решение", "Уверенные", "Требуют проверки", "Главное"]], hide_index=True)
+    labels = {idx: f"{s['Место'] + '. ' if s['Место'] else ''}{s['Объект']} — {s['Решение'].lower()}"
+              for idx, s in summary.iterrows()}
     chosen = st.selectbox("Объект", list(labels), format_func=labels.get, key="works_object")
-    row, items = ranked.loc[chosen], works[chosen]
+    row, items = ranked.loc[chosen], rep.works[chosen]
     if row["Group"] == "Model":
         st.markdown(f"{badge(row['Verdict'])} &nbsp;**{esc(cl.title(row['Cluster']))}**, уверенность отнесения "
                     f"{esc(row['Confidence'])}. Основание: {esc(row['Reasons'])}", unsafe_allow_html=True)
     if row["Warnings"]:
         st.warning("Внимание: " + "; ".join(row["Warnings"]))
-    for w in (w for w in items if w["Блок"] == "решение"):
+    for w in (w for w in items if w["Блок"] == report.DECISION):
         st.info(f"**{w['Работа']}.** {w['Обоснование']}")
-    rest = [w for w in items if w["Блок"] != "решение"]
+    rest = [w for w in items if w["Блок"] != report.DECISION]
     if rest:
         if rest[0]["Блок"] == "если объект вернут в план":
             st.markdown("**Работы на случай возврата объекта в план:**")
         a, b = st.columns(2, gap="large")
-        with a:
-            st.markdown(f"**Уверенные ({sum(w['Надёжность'] == CONFIDENT for w in rest)})**")
-            work_items([w for w in rest if w["Надёжность"] == CONFIDENT], "")
-        with b:
-            st.markdown(f"**Требуют проверки ({sum(w['Надёжность'] == CHECK for w in rest)})**")
-            work_items([w for w in rest if w["Надёжность"] == CHECK], "check")
+        for box, level, cls, title in [(a, CONFIDENT, "", "Уверенные"), (b, CHECK, "check", "Требуют проверки")]:
+            group = [w for w in rest if w["Надёжность"] == level]
+            with box:
+                st.markdown(f"**{title} ({len(group)})**")
+                work_items(group, cls)
     if row["Group"] == "Model":
         with st.expander("Пять ближайших объектов обучающей выборки"):
-            st.dataframe(model.analogs(df.loc[chosen, dic.RAW_COLUMNS]), hide_index=True)
+            st.dataframe(cached(rep, ("analogs", chosen),
+                                lambda: get_model().analogs(rep.fields.loc[chosen, dic.RAW_COLUMNS])), hide_index=True)
 
     st.subheader("Выгрузка")
     fmt = st.radio("Формат", ["XLSX", "CSV"], horizontal=True, key="export_fmt",
-                   help="XLSX содержит два листа: рейтинг и работы ГРР; CSV — только работы ГРР с рейтингом.")
-    rating = pd.DataFrame(summary).assign(Балл=[round(s, 1) if pd.notna(s) else None for s in ranked["Score"]],
-                                          Основание=ranked["Reasons"].tolist())
-    sheets = {"Работы ГРР": pd.DataFrame(export), "Рейтинг": rating} if fmt == "CSV" else \
-        {"Рейтинг": rating, "Работы ГРР": pd.DataFrame(export)}
-    data, name, mime = table_file(sheets, fmt, "msb_results")
-    st.download_button("Скачать результаты", data, name, mime, type="primary")
+                   help="XLSX содержит листы «Рейтинг» и «Работы ГРР»; CSV — только работы ГРР.")
+    sheets = {"Работы ГРР": rep.export} if fmt == "CSV" else {"Рейтинг": summary, "Работы ГРР": rep.export}
+    st.download_button("Скачать результаты", *cached(rep, ("file", fmt), lambda: tables.to_file(sheets, fmt, "msb_results")),
+                       type="primary", on_click="ignore")
 
 
 # ---------------------------------------------------------------- каркас страницы
@@ -696,7 +588,9 @@ with st.sidebar:
     with st.container(border=True):
         st.radio("Разделы", PAGES, key="page", label_visibility="collapsed")
     st.button("Установить ранжирование по умолчанию", on_click=reset_weights, width="stretch", key="reset_weights")
-    st.button("Обновить результаты", on_click=apply_weights, type="primary", width="stretch", key="refresh")
-    st.caption(f"Объектов в списке: {len(st.session_state.fields)}")
+    st.button("Обновить результаты", on_click=refresh, type="primary", width="stretch", key="refresh")
+    status = ("ещё не рассчитаны" if ss.report is None else
+              "требуют обновления" if results_changes() else "актуальны")
+    st.caption(f"Объектов в списке: {len(ss.fields)}. Результаты: {status}.")
 
-{HOME: page_home, INPUT: page_input, RESULTS: page_results}[st.session_state.page]()
+{HOME: page_home, INPUT: page_input, RESULTS: page_results}[ss.page]()

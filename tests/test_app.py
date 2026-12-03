@@ -1,4 +1,4 @@
-"""Проверка интерфейса: разделы открываются, объекты добавляются, результаты считаются.
+"""Пользовательские сценарии в интерфейсе: ввод, загрузка примера, пересчёт, веса, удаление.
 
 Пропускается, если Streamlit не установлен.
 """
@@ -11,6 +11,9 @@ from .conftest import ROOT
 testing = pytest.importorskip("streamlit.testing.v1")
 
 EXAMPLE = pd.read_csv(ROOT / "data" / "candidates_example.csv", index_col="row_id").loc[338]
+CATEGORICAL = ["Tectonic regime", "Hydrocarbon type", "Reservoir status", "Structural setting", "Reservoir period",
+               "Lithology"]
+NUMERIC = ["Depth", "Thickness (gross average ft)", "Thickness (net pay average ft)", "Porosity", "Permeability"]
 
 
 def start():
@@ -20,45 +23,105 @@ def start():
     return at
 
 
+def open_page(at, page):
+    at.sidebar.radio[0].set_value(page).run()
+    assert not at.exception and at.session_state["page"] == page
+
+
+def texts(elements):
+    return " ".join(str(e.value) for e in elements)
+
+
 def test_home_page():
     at = start()
     assert at.session_state["page"] == "Главная"
-    assert any("Цель" in str(m.value) for m in at.markdown)
+    assert "Цель" in texts(at.markdown) and "гипотезами" in texts(at.markdown)
+    assert "экономическ" not in texts(at.markdown).lower()
 
 
-def test_input_and_results():
+def test_results_before_calculation_and_empty_refresh():
     at = start()
-    at.sidebar.radio[0].set_value("Ввод месторождений").run()
-    assert not at.exception
+    open_page(at, "Результаты")
+    assert "ещё не рассчитаны" in texts(at.info)
+    at.button(key="refresh_results").click().run()  # список пуст: возврат к вводу с предупреждением
+    assert at.session_state["page"] == "Ввод месторождений" and "пуст" in texts(at.warning)
 
-    at.button(key="add_example").click().run()
-    assert len(at.session_state["fields"]) == 5
 
-    # ручной ввод одного объекта
+def test_manual_input_scenario():
+    at = start()
+    open_page(at, "Ввод месторождений")
+
+    # незаполненная форма: объект не добавляется, введённые значения остаются
     at.text_input(key="in_name").input("Проверочный объект")
-    for col in ["Tectonic regime", "Hydrocarbon type", "Reservoir status", "Structural setting",
-                "Reservoir period", "Lithology"]:
+    at.number_input(key="in_Depth").set_value(3900.0)
+    at.button(key="add_field").click().run()
+    assert at.session_state["fields"] == [] and "не добавлено" in texts(at.error)
+    assert at.session_state["in_Depth"] == 3900.0
+
+    # «Очистить форму» сбрасывает поля
+    at.button(key="clear_form").click().run()
+    assert at.session_state["in_Depth"] is None and at.session_state["in_name"] == ""
+
+    # заполненная форма: объект добавлен, форма очищена, результаты ещё не пересчитаны
+    at.text_input(key="in_name").input("Проверочный объект")
+    for col in CATEGORICAL:
         at.selectbox(key=f"in_{col}").set_value(EXAMPLE[col])
-    for col in ["Depth", "Thickness (gross average ft)", "Thickness (net pay average ft)", "Porosity", "Permeability"]:
+    for col in NUMERIC:
         at.number_input(key=f"in_{col}").set_value(float(EXAMPLE[col]))
     at.button(key="add_field").click().run()
     assert not at.exception
-    assert len(at.session_state["fields"]) == 6
-    assert at.session_state["fields"][-1]["Object"] == "Проверочный объект"
+    assert [r["Object"] for r in at.session_state["fields"]] == ["Проверочный объект"]
+    assert at.session_state["in_Lithology"] is None and at.session_state["in_Depth"] is None
+    assert "Обновить результаты" in texts(at.success) and at.session_state["report"] is None
 
-    # веса: изменение не применяется до «Обновить результаты», сброс возвращает значения по умолчанию
-    at.slider(key="w_kh").set_value(80).run()
-    assert at.session_state["weights"]["kh"] == 80 and at.session_state["applied"]["kh"] == 30
-    at.button(key="refresh").click().run()
-    assert not at.exception
-    assert at.session_state["page"] == "Результаты" and at.session_state["applied"]["kh"] == 80
+
+def test_new_category_value_appears_in_suggestions():
+    at = start()
+    open_page(at, "Ввод месторождений")
+    record = {"Object": "Новый", **{c: EXAMPLE[c] for c in CATEGORICAL + NUMERIC}, "Lithology": "TEST ROCK"}
+    at.session_state["fields"] = [record]
+    at.run()
+    assert "TEST ROCK" in at.selectbox(key="in_Lithology").options
+
+
+def test_refresh_staleness_weights_and_list():
+    at = start()
+    open_page(at, "Ввод месторождений")
+    at.button(key="add_example").click().run()
+    assert len(at.session_state["fields"]) == 5
+
+    at.button(key="refresh").click().run()  # кнопка в меню слева
+    assert not at.exception and at.session_state["page"] == "Результаты"
+    assert len(at.session_state["report"].ranked) == 5 and not at.warning
     assert any("Приоритет" in str(m.label) for m in at.metric)
-    at.button(key="reset_weights").click().run()
-    assert at.session_state["weights"]["kh"] == 30
 
-    # вид для телефона и выбор объекта в работах ГРР
+    # новые объекты не попадают в результаты без пересчёта
+    open_page(at, "Ввод месторождений")
+    at.button(key="add_example").click().run()
+    open_page(at, "Результаты")
+    assert "список месторождений" in texts(at.warning) and len(at.session_state["report"].ranked) == 5
+    at.button(key="refresh_results").click().run()
+    assert len(at.session_state["report"].ranked) == 10 and not at.warning
+
+    # веса применяются только кнопкой «Обновить результаты»; сброс возвращает значения по умолчанию
+    open_page(at, "Ввод месторождений")
+    at.slider(key="w_kh").set_value(80).run()
+    open_page(at, "Результаты")
+    assert "веса факторов" in texts(at.warning) and at.session_state["report"].weights["kh"] == 30
+    at.button(key="reset_weights").click().run()
+    assert at.session_state["weights"]["kh"] == 30 and not at.warning
+
+    # вид для телефона, выбор объекта, выгрузка в CSV
     at.radio(key="view").set_value("Телефон").run()
     assert not at.exception
-    at.session_state["works_object"] = 5  # объект, введённый вручную
-    at.run()
+    at.session_state["works_object"] = 9
+    at.radio(key="export_fmt").set_value("CSV").run()
     assert not at.exception
+
+    # удаление и очистка списка
+    open_page(at, "Ввод месторождений")
+    at.multiselect(key="to_delete").set_value(["Объект 338", "Объект 355"])
+    at.button(key="delete").click().run()
+    assert len(at.session_state["fields"]) == 8
+    at.button(key="clear_list").click().run()
+    assert at.session_state["fields"] == []
