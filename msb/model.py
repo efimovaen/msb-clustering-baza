@@ -213,7 +213,7 @@ class ClusterModel:
         return model
 
     def _cluster_priority(self):
-        """Приоритет типа: средний процентиль kh и φh объектов кластера, 0–100."""
+        """Приоритет кластера: средний процентиль kh и φh объектов кластера, 0–100."""
         kh = self.percentile("kh", self.ref["kh"])
         phih = self.percentile("phih", self.ref["phih"])
         pct = (kh + phih) / 2
