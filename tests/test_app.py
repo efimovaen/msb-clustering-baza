@@ -105,6 +105,9 @@ def test_refresh_staleness_weights_and_list():
 
     # веса применяются только кнопкой «Обновить результаты»; сброс возвращает значения по умолчанию
     open_page(at, "Ввод месторождений")
+    at.slider(key="w_kh").set_value(55).run()
+    at.button(key="reset_weights_input").click().run()  # кнопка над ползунками
+    assert at.session_state["weights"]["kh"] == 30 and at.slider(key="w_kh").value == 30
     at.slider(key="w_kh").set_value(80).run()
     open_page(at, "Результаты")
     assert "веса факторов" in texts(at.warning) and at.session_state["report"].weights["kh"] == 30
