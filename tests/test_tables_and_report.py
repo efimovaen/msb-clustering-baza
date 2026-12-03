@@ -63,3 +63,13 @@ def test_report(model, example):
     assert set(rep.export["Надёжность"]) == {CONFIDENT, CHECK}
     assert rep.version == 3 and rep.weights == DEFAULT_WEIGHTS and rep.cache == {}
     assert report.build(model, example, DEFAULT_WEIGHTS, load_rules()).cache is not rep.cache
+
+
+def test_new_values_detects_typos_but_not_new_order():
+    case = pd.concat([pd.read_csv(ROOT / "data" / f) for f in ["train.csv", "test.csv"]])
+    known = tables.known_values(case)
+    rec = {c: known[c][0] for c in dic.RAW_CATEGORICAL}
+    assert tables.new_values(rec, known) == []
+    rec["Tectonic regime"] = "EXTENSION/COMPRESSION/SALTX"  # известные составляющие в другом порядке и одна новая
+    rec["Lithology"] = "SANDSTON"
+    assert tables.new_values(rec, known) == [("Tectonic regime", "SALTX"), ("Lithology", "SANDSTON")]

@@ -103,6 +103,24 @@ def feature_table():
                          "Тип": ["категориальный" if c in dic.RAW_CATEGORICAL else "числовой" for c in names]})
 
 
+def new_values(record, known):
+    """Категориальные значения объекта, которых нет среди известных. Для признаков с несколькими значениями
+    через «/» проверяется каждая составляющая, поэтому новый порядок известных значений не считается новым."""
+    found = []
+    for c in dic.RAW_CATEGORICAL:
+        value = record.get(c)
+        if not value:
+            continue
+        if "несколько" in FEATURES[c][1]:
+            seen = {t for v in known[c] for t in dic.tokens(v)}
+            unknown = [t for t in dic.tokens(value) if t not in seen]
+            if unknown:
+                found.append((c, "/".join(sorted(unknown))))
+        elif value not in known[c]:
+            found.append((c, value))
+    return found
+
+
 def known_values(case):
     """Значения категориальных признаков из данных кейса: из них строятся подсказки при вводе."""
     return {c: sorted(case[c].dropna().map(dic.norm).unique()) for c in dic.RAW_CATEGORICAL}

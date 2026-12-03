@@ -207,8 +207,20 @@ def clear_form():
         ss[f"in_{c}"] = None
 
 
+def suggestions():
+    """Подсказки для категориальных полей: значения из данных кейса и из уже введённых объектов."""
+    values = {c: list(v) for c, v in known_values().items()}
+    for r in ss.fields:
+        for c in dic.RAW_CATEGORICAL:
+            if r[c] and r[c] not in values[c]:
+                values[c].append(r[c])
+    return values
+
+
 def add_field():
-    """Кнопка «Добавить месторождение»: проверка формы, перенос объекта в список, очистка формы."""
+    """Кнопка «Добавить месторождение»: проверка формы, перенос объекта в список, очистка формы.
+    Значение, которого нет в данных кейса, принимается только после повторного нажатия: так
+    недописанный текст не попадает в список по ошибке."""
     rec, missing = {}, []
     for c in dic.RAW_COLUMNS:
         value = ss.get(f"in_{c}")
@@ -219,6 +231,13 @@ def add_field():
     if missing:
         flash("error", "Месторождение не добавлено, заполните поля: " + ", ".join(missing) + ".")
         return
+    unknown = "; ".join(f"«{tables.FEATURES[c][0]}» — {v}" for c, v in tables.new_values(rec, suggestions()))
+    if unknown and ss.get("confirm_new") != unknown:
+        ss.confirm_new = unknown
+        flash("warning", f"Таких значений нет в данных кейса: {unknown}. Если это не опечатка, нажмите «Добавить "
+                         "месторождение» ещё раз; иначе выберите значение из подсказок.")
+        return
+    ss.pop("confirm_new", None)
     rec["Object"] = tables.unique_name(ss.get("in_name", ""), taken_names())
     add_records([rec], f"Добавлено месторождение «{rec['Object']}».")
     clear_form()
@@ -389,14 +408,11 @@ def page_input():
         col.slider(title, 0, 100, step=5, key=f"w_{f}", on_change=store_weight, args=(f,))
 
     st.subheader("2. Параметры месторождения")
-    st.caption("В категориальных полях начните вводить значение: появятся подсказки из данных кейса и из уже "
-               "введённых объектов. Если подходящего значения нет, введите своё и нажмите Enter. После добавления "
-               "форма очищается для следующего месторождения.")
-    values = {c: list(v) for c, v in known_values().items()}
-    for r in ss.fields:
-        for c in dic.RAW_CATEGORICAL:
-            if r[c] and r[c] not in values[c]:
-                values[c].append(r[c])
+    st.caption("В категориальных полях начните вводить значение и выберите подсказку мышью или стрелками. "
+               "Подсказки — значения из данных кейса и уже введённых объектов. Строка «Add» добавляет введённый текст "
+               "как новое значение; такое значение нужно подтвердить повторным нажатием «Добавить месторождение». "
+               "После добавления форма очищается для следующего месторождения.")
+    values = suggestions()
     with st.form("field_form"):
         st.text_input("Название месторождения", key="in_name", placeholder="например, Месторождение А")
         c1, c2, c3 = st.columns(3)
