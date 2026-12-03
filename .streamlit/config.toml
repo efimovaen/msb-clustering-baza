@@ -10,3 +10,7 @@ maxUploadSize = 20
 [browser]
 # не отправлять статистику использования в Streamlit
 gatherUsageStats = false
+
+[client]
+# скрыть служебные пункты меню для разработчика
+toolbarMode = "minimal"

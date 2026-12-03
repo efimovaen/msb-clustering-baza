@@ -19,6 +19,7 @@
 и последний расчёт хранятся в памяти текущей сессии браузера и исчезают при перезагрузке страницы.
 """
 
+import base64
 import html
 from pathlib import Path
 
@@ -47,6 +48,10 @@ VERDICT_STYLE = {  # цвет текста и фона метки решения
     NOT_RATED: ("#45525E", "#ECEFF2"),
 }
 CSS = """<style>
+[data-testid="stMainBlockContainer"] { padding-top: 2.5rem; }
+.msb-logos { display: flex; gap: 18px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.msb-logos img { height: 72px; width: auto; }
+@media (max-width: 640px) { .msb-logos { justify-content: flex-start; } .msb-logos img { height: 48px; } }
 .msb-h { border-left: 6px solid #0079C2; padding-left: 12px; margin: 18px 0 10px; font-size: 1.5rem;
          font-weight: 650; line-height: 1.25; color: #15233A; }
 .msb-title { font-size: clamp(1.7rem, 3.2vw, 2.5rem); font-weight: 700; line-height: 1.12; margin: 4px 0 8px; color: #15233A; }
@@ -122,6 +127,13 @@ def feature_table():
 @st.cache_resource
 def known_values():
     return tables.known_values(case_data())
+
+
+@st.cache_resource
+def logos_html():
+    imgs = "".join(f'<img alt="{alt}" src="data:image/png;base64,{base64.b64encode((ASSETS / name).read_bytes()).decode()}">'
+                   for name, alt in [("logo_open_science.png", "Газпром Открытая наука"), ("logo_vniigaz.png", "Газпром ВНИИГАЗ")])
+    return f'<div class="msb-logos">{imgs}</div>'
 
 
 @st.cache_data
@@ -315,9 +327,7 @@ def page_home():
     left.markdown('<div class="msb-title">Кластеризация объектов МСБ по геолого-промысловым параметрам</div>'
                   '<div class="msb-sub">Кейс программы «Газпром Открытая наука», команда «База». Версия MVP.</div>',
                   unsafe_allow_html=True)
-    a, b = right.columns([2, 1], vertical_alignment="center")
-    a.image(str(ASSETS / "logo_open_science.png"))
-    b.image(str(ASSETS / "logo_vniigaz.png"))
+    right.markdown(logos_html(), unsafe_allow_html=True)
 
     st.markdown('<div class="msb-goal"><b>Цель.</b> Разработать алгоритм кластеризации объектов минерально-сырьевой базы '
                 '(нефтяных и газовых месторождений) по геолого-промысловым характеристикам для выделения типовых групп '
@@ -416,14 +426,15 @@ def page_input():
     with st.form("field_form"):
         st.text_input("Название месторождения", key="in_name", placeholder="например, Месторождение А")
         c1, c2, c3 = st.columns(3)
-        for col, box in zip(dic.RAW_CATEGORICAL, [c1, c1, c2, c2, c3, c3]):
+        for col, box in zip(dic.RAW_CATEGORICAL, [c1, c2, c3, c1, c2, c3]):
             ru, kind, _ = tables.FEATURES[col]
-            box.selectbox(f"{ru} ({col})", sorted(values[col]), index=None, key=f"in_{col}", accept_new_options=True,
-                          placeholder="начните вводить значение", help=f"Признак {col}: {kind}.")
-        for col, box in zip(dic.RAW_NUMERIC, st.columns(len(dic.RAW_NUMERIC))):
+            box.selectbox(ru, sorted(values[col]), index=None, key=f"in_{col}", accept_new_options=True,
+                          placeholder="начните вводить значение", help=f"Столбец {col}: {kind}.")
+        c1, c2, c3 = st.columns(3)
+        for col, box in zip(dic.RAW_NUMERIC, [c1, c2, c3, c1, c2]):
             ru, _, unit = tables.FEATURES[col]
             box.number_input(ru, min_value=0.0, value=None, step=1.0, format="%.2f", key=f"in_{col}",
-                             placeholder="число", help=f"Признак {col}, значение {unit}.")
+                             placeholder="число", help=f"Столбец {col}, значение {unit}.")
         a, b = st.columns(2)
         a.form_submit_button("Добавить месторождение", type="primary", on_click=add_field, key="add_field", width="stretch")
         b.form_submit_button("Очистить форму", on_click=clear_form, key="clear_form", width="stretch")
@@ -475,7 +486,8 @@ def pc_chart(rep):
         barmode="stack", height=110 + 46 * len(labels), margin=dict(l=10, r=10, t=40, b=10), dragmode=False,
         xaxis=dict(title="Балл приоритета (0–100)", range=[0, 112], tickvals=[0, 20, 40, 60, 80, 100], fixedrange=True),
         yaxis=dict(autorange="reversed", fixedrange=True),
-        legend=dict(orientation="h", y=1.02, x=0, yanchor="bottom", itemclick=False, itemdoubleclick=False),
+        legend=dict(orientation="h", y=1.02, x=0, yanchor="bottom", itemclick=False, itemdoubleclick=False,
+                    traceorder="normal"),
     )
     return fig
 
@@ -551,8 +563,9 @@ def page_results():
             st.caption(f"Пунктирные линии — пороги решений: {PRIORITY_MIN} баллов и выше — приоритет, от {RESERVE_MIN} "
                        f"до {PRIORITY_MIN} — резерв, ниже {RESERVE_MIN} — объект невыгоден на текущих данных. Объект с kh "
                        f"в нижних {KH_FLOOR} % выборки считается невыгодным независимо от балла.")
-        table = summary[["Место", "Объект", "Решение", "Балл"]].assign(
-            Кластер=ranked["Cluster"], Уверенность=ranked["Confidence"], Основание=summary["Основание"])
+        table = summary[["Место", "Объект", "Решение"]].assign(
+            Балл=ranked["Score"].map(lambda s: tables.num(s, 1) if pd.notna(s) else "—"), Кластер=ranked["Cluster"],
+            Уверенность=ranked["Confidence"], Основание=summary["Основание"])
         st.dataframe(table, hide_index=True)
     else:
         st.markdown(cached(rep, "cards", lambda: phone_cards(rep)), unsafe_allow_html=True)

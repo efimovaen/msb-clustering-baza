@@ -18,7 +18,7 @@ FACTORS = {
     "cluster": "Приоритет кластера",
     "kh": "Продуктивность kh",
     "phih": "Запасы на площадь φh",
-    "depth": "Глубина (стоимость скважины)",
+    "depth": "Глубина залегания",
     "confidence": "Уверенность отнесения",
 }
 DEFAULT_WEIGHTS = {"cluster": 25, "kh": 30, "phih": 20, "depth": 15, "confidence": 10}
