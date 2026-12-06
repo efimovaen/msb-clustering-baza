@@ -9,10 +9,13 @@
   depth       - глубина: чем глубже, тем дороже скважина и тем ниже балл;
   confidence  - насколько уверенно объект отнесён к своему кластеру.
 Балл равен взвешенному среднему процентилей; по баллу объекту присваивается решение.
+Выработанные и ликвидированные залежи получают решение «Не оценивается».
 """
 
 import numpy as np
 import pandas as pd
+
+from . import dictionaries as dic
 
 FACTORS = {
     "cluster": "Приоритет кластера",
@@ -31,6 +34,7 @@ NOT_RATED = "Не оценивается"
 PRIORITY_MIN = 60  # балл 60 и выше - приоритет
 RESERVE_MIN = 40  # 40–60 - резерв, ниже - не выгоден
 KH_FLOOR = 10  # kh в нижних 10 % выборки - не выгоден при любом балле
+RETIRED_REASON = "залежь выработана или ликвидирована, ГРР не планируются"
 
 # как объяснять фактор пользователю: (если он поднял балл, если опустил)
 PHRASES = {
@@ -101,11 +105,21 @@ def rank(model, pred, weights=None):
         out[f"contrib_{f}"] = scores[f] * w[f]  # сколько баллов дал фактор
     out["Score"] = sum(out[f"contrib_{f}"] for f in FACTORS)
 
+    # выбывшие залежи (выработанные и ликвидированные) не ранжируются: по Правилам разработки
+    # (п. 4.10) после завершения разработки выполняются ликвидационные работы, ГРР не планируются
+    retired = (out["Group"] == "Model") & (out["Stage group"] == "retired")
+    for col in ["Score"] + [f"contrib_{f}" for f in FACTORS]:
+        out.loc[retired, col] = np.nan
+
     verdicts, reasons = [], []
     for idx, row in out.iterrows():
         if row["Group"] != "Model":
             verdicts.append(NOT_RATED)
             reasons.append(row["Reason"])
+            continue
+        if retired[idx]:
+            verdicts.append(NOT_RATED)
+            reasons.append(f"{RETIRED_REASON} (статус залежи «{dic.STATUS_RU.get(row['Status'], row['Status'])}»)")
             continue
         verdict = decide(row["Score"], row["score_kh"])
         text = explain(scores.loc[idx], w, row["Cluster"])
@@ -121,7 +135,7 @@ def rank(model, pred, weights=None):
     out["_order"] = out["Verdict"].map(order)
     out = out.sort_values(["_order", "Score"], ascending=[True, False]).drop(columns="_order")
 
-    rated = out["Group"] == "Model"
+    rated = out["Verdict"] != NOT_RATED
     out["Rank"] = np.nan
     out.loc[rated, "Rank"] = np.arange(1, rated.sum() + 1)
     return out

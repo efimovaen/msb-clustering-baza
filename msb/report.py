@@ -9,9 +9,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from .ranking import rank
-from .works import CHECK, CONFIDENT, propose
-
-DECISION = "решение"
+from .works import CHECK, CONFIDENT, DECISION, propose
 
 
 @dataclass
@@ -56,8 +54,10 @@ def build(model, fields, weights, rules, version=0):
         for w in items:
             export.append({
                 "Место": place(row["Rank"]), "Объект": name, "Решение": row["Verdict"], "Балл": score,
-                "Кластер": row["Cluster"], "Уверенность отнесения": row["Confidence"], "Блок": w["Блок"],
-                "Надёжность": w["Надёжность"], "Работа": w["Работа"], "Обоснование": w["Обоснование"],
+                "Кластер": row["Cluster"], "Уверенность отнесения": row["Confidence"],
+                "Статус залежи": raw_rows[idx]["Reservoir status"], "Блок": w["Блок"],
+                "Надёжность": w["Надёжность"], "Вид ГРР": w["Вид ГРР"], "Работа": w["Работа"],
+                "Обоснование": w["Обоснование"], "Нормативный документ": w["Основание"], "Правило": w["Источник"],
             })
     return Report(fields, ranked, works, pd.DataFrame(summary, index=ranked.index), pd.DataFrame(export),
                   dict(weights), version)

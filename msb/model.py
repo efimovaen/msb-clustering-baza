@@ -97,6 +97,8 @@ def prepare(df):
     # дальше - только для описания и ранжирования, в расстоянии не участвует
     out["Fluid"] = df["Hydrocarbon type"].map(dic.norm)
     out["Stage"] = df["Reservoir status"].map(dic.stage)
+    out["Status"] = df["Reservoir status"].map(dic.status)
+    out["Stage group"] = df["Reservoir status"].map(dic.stage_group)
     out["Era"] = df["Reservoir period"].map(dic.era)
     out["net_pay"] = net
     out["Permeability"] = num["Permeability"]
@@ -314,7 +316,7 @@ class ClusterModel:
         out = pd.DataFrame({"Group": group, "Reason": reason}, index=raw.index)
 
         feat = prepare(raw)
-        for col in ["Fluid", "Stage", "Era", "Lithology group", "Depth", "NTG", "Porosity",
+        for col in ["Fluid", "Stage", "Status", "Stage group", "Era", "Lithology group", "Depth", "NTG", "Porosity",
                     "Permeability", "net_pay", "kh", "phih"]:
             out[col] = feat[col]
 

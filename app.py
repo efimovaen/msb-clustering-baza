@@ -92,6 +92,7 @@ CSS = """<style>
 .wk.check { border-left-color: #F07D00; }
 .wk b { display: block; }
 .wk span { color: #45525E; font-size: .9rem; }
+.wk small { display: block; color: #6B7785; font-size: .78rem; margin-top: 2px; }
 </style>"""
 
 st.set_page_config(page_title="Кластеризация объектов МСБ", layout="wide")
@@ -337,8 +338,9 @@ def page_home():
     st.write("Модель разбивает объекты МСБ на три кластера по 11 признакам (6 категориальных и 5 числовых) так, чтобы "
              "объекты внутри одного кластера были более похожи друг на друга, чем на объекты из других кластеров. "
              "Для нового месторождения приложение определяет кластер, рассчитывает балл приоритета от 0 до 100 и "
-             "предлагает перечень геологоразведочных работ с обоснованием. Отнесение к кластеру, балл и перечень работ "
-             "являются гипотезами и требуют проверки специалистами.")
+             "предлагает перечень геологоразведочных работ с учётом стадии разработки залежи и типа флюида, со ссылками "
+             "на нормативные документы. Отнесение к кластеру, балл и перечень работ являются гипотезами и требуют "
+             "проверки специалистами.")
     chips = "".join(f'<span class="msb-chip" style="background:{cl.COLORS[c]}">{c}: {esc(cl.NAMES[c])}</span>'
                     for c in CLUSTER_NAMES)
     st.markdown(f'<div class="msb-chips">{chips}</div>', unsafe_allow_html=True)
@@ -382,7 +384,8 @@ def page_home():
     st.markdown(f'<div class="msb-note"><b>Настройки по умолчанию.</b> Веса факторов: {esc(weights)}. Веса нормируются, '
                 f'поэтому важно только их соотношение. Решение: {PRIORITY_MIN} баллов и выше — «Приоритет», от '
                 f'{RESERVE_MIN} до {PRIORITY_MIN} — «Резерв», ниже {RESERVE_MIN}, а также при kh в нижних {KH_FLOOR} % '
-                f'выборки — «Не выгоден на текущих данных».</div>', unsafe_allow_html=True)
+                f'выборки — «Не выгоден на текущих данных». Выработанные и ликвидированные залежи получают решение '
+                f'«Не оценивается»: ГРР для них не планируются.</div>', unsafe_allow_html=True)
 
     st.markdown('<div class="msb-h">Хранение данных</div>', unsafe_allow_html=True)
     st.write("Приложение не записывает введённые данные на диск и не передаёт их во внешние сервисы. Список объектов "
@@ -473,7 +476,7 @@ def badge(verdict):
 def pc_chart(rep):
     """График для компьютера: вклад факторов и итоговый балл у конца столбца. Масштабирование,
     перетаскивание и скрытие факторов отключены; на панели оставлено сохранение в PNG."""
-    rated = rep.ranked[rep.ranked["Group"] == "Model"]
+    rated = rep.ranked[rep.ranked["Verdict"] != NOT_RATED]
     labels = [f"{s['Место']}. {s['Объект']}" for _, s in rep.summary.loc[rated.index].iterrows()]
     fig = go.Figure()
     for (f, title), color in zip(FACTORS.items(), FACTOR_COLORS):
@@ -511,6 +514,10 @@ def phone_cards(rep):
         if row["Group"] != "Model":
             cards.append(f'<div class="rc">{top}<div class="rc-why">{esc(row["Reason"])}. Кластер не присваивается.</div></div>')
             continue
+        if row["Verdict"] == NOT_RATED:  # выработанная или ликвидированная залежь
+            cards.append(f'<div class="rc">{top}<div class="rc-meta">Кластер {esc(row["Cluster"])}</div>'
+                         f'<div class="rc-why">{esc(row["Reasons"])}.</div></div>')
+            continue
         segments = "".join(f'<span style="width:{row[f"contrib_{f}"]:.2f}%;background:{c}"></span>'
                            for f, c in zip(FACTORS, FACTOR_COLORS))
         cards.append(f'<div class="rc">{top}<div class="rc-score">{tables.num(row["Score"], 1)} <small>из 100</small></div>'
@@ -524,7 +531,8 @@ def work_items(items, cls):
     if not items:
         st.caption("Нет работ этой группы.")
         return
-    st.markdown("".join(f'<div class="wk {cls}"><b>{esc(w["Работа"])}</b><span>{esc(w["Обоснование"])}</span></div>'
+    st.markdown("".join(f'<div class="wk {cls}"><b>{esc(w["Работа"])}</b><span>{esc(w["Обоснование"])}</span>'
+                        f'<small>{esc(w["Вид ГРР"])} · {esc(w["Источник"])} · {esc(w["Основание"])}</small></div>'
                         for w in items), unsafe_allow_html=True)
 
 
@@ -560,7 +568,7 @@ def page_results():
     view = st.radio("Вид", ["Компьютер", "Телефон"], horizontal=True, key="view",
                     help="Вид для телефона показывает карточки объектов вместо графика.")
     if view == "Компьютер":
-        if (ranked["Group"] == "Model").any():
+        if (ranked["Verdict"] != NOT_RATED).any():
             st.plotly_chart(cached(rep, "figure", lambda: pc_chart(rep)), config=PLOT_CONFIG)
             st.caption(f"Пунктирные линии — пороги решений: {PRIORITY_MIN} баллов и выше — приоритет, от {RESERVE_MIN} "
                        f"до {PRIORITY_MIN} — резерв, ниже {RESERVE_MIN} — объект невыгоден на текущих данных. Объект с kh "
@@ -574,16 +582,22 @@ def page_results():
         st.caption(f"Отметки на полосе — пороги решений {RESERVE_MIN} и {PRIORITY_MIN} баллов.")
 
     st.subheader("Работы ГРР по объектам")
-    st.caption("Уверенные работы следуют из параметров самого объекта (сработало правило по его признакам). "
-               "Работы, требующие проверки, перенесены из пакета работ кластера по аналогии с похожими объектами.")
+    st.caption("ГРР подбираются по стадии разработки залежи, решению рейтинга и типу флюида; у каждой работы указан "
+               "пункт нормативного документа. Уверенные работы следуют из стадии, решения и флюида. Работы, требующие "
+               "проверки, опираются на косвенный признак: сложное строение, близость к границе кластеров или кластер. "
+               "Скважинные исследования (ГИС, ГДИС, ГКИ) предлагаются только в новых скважинах. Контроль разработки "
+               "и мероприятия по освоению в перечень не входят.")
     st.dataframe(summary[["Место", "Объект", "Решение", "Уверенные", "Требуют проверки", "Главное"]], hide_index=True)
     labels = {idx: f"{s['Место'] + '. ' if s['Место'] else ''}{s['Объект']} — {s['Решение'].lower()}"
               for idx, s in summary.iterrows()}
     chosen = st.selectbox("Объект", list(labels), format_func=labels.get, key="works_object")
     row, items = ranked.loc[chosen], rep.works[chosen]
     if row["Group"] == "Model":
+        stage = dic.STAGE_GROUP_RU[row["Stage group"]]
+        status = dic.STATUS_RU.get(row["Status"], row["Status"])
         st.markdown(f"{badge(row['Verdict'])} &nbsp;**{esc(cl.title(row['Cluster']))}**, уверенность отнесения "
-                    f"{esc(row['Confidence'])}. Основание: {esc(row['Reasons'])}", unsafe_allow_html=True)
+                    f"{esc(row['Confidence'])}. Стадия: {esc(stage)} (статус залежи «{esc(status)}»), флюид "
+                    f"{esc(row['Fluid'])}. Основание решения: {esc(row['Reasons'])}", unsafe_allow_html=True)
     if row["Warnings"]:
         st.warning("Внимание: " + "; ".join(row["Warnings"]))
     for w in (w for w in items if w["Блок"] == report.DECISION):

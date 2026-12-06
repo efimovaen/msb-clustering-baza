@@ -102,6 +102,49 @@ STAGE = {
     "UNKNOWN": "Unknown",
 }
 
+# Группа стадии для подбора ГРР. Соответствует степени освоения залежи по Классификации запасов
+# (приказ Минприроды России № 477): разведка - запасы C1, C2; ввод в разработку - B1, B2 и частично A;
+# эксплуатация и завершающая стадия - A; выбывшие залежи - ликвидационные работы (Правила разработки, п. 4.10).
+STAGE_GROUP = {
+    "UNDEVELOPED": "exploration",
+    "DEVELOPING": "commissioning",
+    "CONTINUING DEVELOPMENT": "commissioning",
+    "PLATEAU PRODUCTION": "production",
+    "SECOND PLATEAU PRODUCTION": "production",
+    "MATURE PRODUCTION": "production",
+    "DECLINING PRODUCTION": "production",
+    "REJUVENATING": "production",
+    "NEARLY DEPLETED": "final",
+    "TEMPORARILY SHUT-IN": "shut_in",
+    "DEPLETED": "retired",
+    "ABANDONED": "retired",
+    "UNKNOWN": "unknown",
+}
+STAGE_GROUP_RU = {
+    "exploration": "разведка",
+    "commissioning": "ввод в разработку",
+    "production": "эксплуатация",
+    "final": "завершающая стадия",
+    "shut_in": "добыча остановлена",
+    "retired": "залежь выбыла",
+    "unknown": "стадия неизвестна",
+}
+STATUS_RU = {
+    "UNDEVELOPED": "не разработана",
+    "DEVELOPING": "в разбуривании",
+    "CONTINUING DEVELOPMENT": "продолжение разбуривания",
+    "PLATEAU PRODUCTION": "полка добычи",
+    "SECOND PLATEAU PRODUCTION": "вторая полка добычи",
+    "MATURE PRODUCTION": "зрелая добыча",
+    "DECLINING PRODUCTION": "падающая добыча",
+    "REJUVENATING": "восстановление добычи",
+    "NEARLY DEPLETED": "почти выработана",
+    "DEPLETED": "выработана",
+    "ABANDONED": "ликвидирована",
+    "TEMPORARILY SHUT-IN": "временно остановлена",
+    "UNKNOWN": "не указан",
+}
+
 
 def norm(value):
     """Приводит значение к верхнему регистру и убирает лишние пробелы; пропуск даёт пустую строку."""
@@ -164,10 +207,20 @@ def lithology_group(value):
     return ROCK_GROUP.get(base_rock(value), "Unclassified")
 
 
+def status(value):
+    """Статус залежи в едином написании (с исправлением опечатки из данных)."""
+    v = norm(value)
+    return STATUS_FIX.get(v, v)
+
+
 def stage(value):
     """Стадия разработки по статусу залежи."""
-    v = norm(value)
-    return STAGE.get(STATUS_FIX.get(v, v), "Unclassified")
+    return STAGE.get(status(value), "Unclassified")
+
+
+def stage_group(value):
+    """Группа стадии для подбора ГРР; нераспознанный статус считается неизвестным."""
+    return STAGE_GROUP.get(status(value), "unknown")
 
 
 # Подписи на русском для интерфейса

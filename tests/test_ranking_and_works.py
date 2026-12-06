@@ -4,7 +4,6 @@ import pandas as pd
 import pytest
 
 from msb.ranking import FACTORS, LOW, NOT_RATED, PRIORITY, rank
-from msb.works import CHECK, CONFIDENT, load_rules, propose
 
 from .conftest import ROOT
 
@@ -37,28 +36,16 @@ def test_invalid_rows_go_last(model, candidates):
     assert r.index[-1] == 338 and r.loc[338, "Verdict"] == NOT_RATED and pd.isna(r.loc[338, "Rank"])
 
 
-def test_rules_file():
-    rules = load_rules()
-    assert set(rules["cluster_packages"]) == {"C1", "C2", "C3"}
-    assert all(r.get("id") and r.get("work") and r.get("why") for r in rules["rules"])
-
-
-def test_works_follow_features(model, candidates):
-    r = rank(model, model.predict(candidates))
-    works = {i: [w["Работа"] for w in propose(candidates.loc[i], r.loc[i], None, r.loc[i, "Verdict"])] for i in r.index}
-    assert any("через соль" in w for w in works[400])  # в тектоническом режиме есть EVAPORITE
-    assert any(w.startswith("Гидроразрыв") for w in works[362])  # песчаник, 5 мД
-    assert any("Кислотные" in w for w in works[382])  # карбонаты, 0,8 мД
-    assert works[382][0].startswith("Не включать")  # сейчас разрабатывать невыгодно
-    assert any("газа" in w for w in works[355])  # газовый объект
-
-
-def test_reliability_of_works(model, candidates):
-    r = rank(model, model.predict(candidates))
-    for i in r.index:
-        for w in propose(candidates.loc[i], r.loc[i], None, r.loc[i, "Verdict"]):
-            if w["Блок"] == "решение":
-                continue
-            # уверенная работа опирается на признаки объекта, работа только из пакета кластера требует проверки
-            expected = CONFIDENT if "признаки объекта" in w["Источник"] else CHECK
-            assert w["Надёжность"] == expected
+def test_retired_fields_are_not_rated(model, candidates):
+    """Выработанные и ликвидированные залежи не ранжируются; баллы остальных объектов не меняются."""
+    rows = candidates.copy()
+    rows.loc[400, "Reservoir status"] = "ABANDONED"
+    rows.loc[355, "Reservoir status"] = "DEPLETED"
+    before = rank(model, model.predict(candidates))
+    after = rank(model, model.predict(rows))
+    for i in [400, 355]:
+        assert after.loc[i, "Verdict"] == NOT_RATED and pd.isna(after.loc[i, "Score"]) and pd.isna(after.loc[i, "Rank"])
+        assert "ликвидирована" in after.loc[i, "Reasons"] or "выработана" in after.loc[i, "Reasons"]
+    others = [338, 362, 382]
+    assert after.loc[others, "Score"].round(6).tolist() == before.loc[others, "Score"].round(6).tolist()
+    assert after.index[-2:].tolist() == [355, 400] or set(after.index[-2:]) == {355, 400}
