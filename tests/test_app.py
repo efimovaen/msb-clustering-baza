@@ -128,3 +128,30 @@ def test_refresh_staleness_weights_and_list():
     assert len(at.session_state["fields"]) == 8
     at.button(key="clear_list").click().run()
     assert at.session_state["fields"] == []
+
+
+def test_stale_modules_after_update():
+    """Streamlit Cloud после обновления из GitHub может оставить в памяти прежние модули msb
+    и прежний расчёт в сессии: приложение должно выгрузить их, а не падать."""
+    import sys
+    import types
+
+    at = start()
+    open_page(at, "Ввод месторождений")
+    at.button(key="add_example").click().run()
+    at.button(key="refresh").click().run()
+    assert at.session_state["page"] == "Результаты"
+
+    # прежняя версия: в словарях нет групп стадий, расчёт в сессии сделан старым кодом
+    sys.modules["msb"].CODE_VERSION = "old"
+    sys.modules["msb.dictionaries"] = types.ModuleType("msb.dictionaries")
+    at.session_state["report_code"] = "old"
+    at.run()
+    assert not at.exception
+    assert at.session_state["report"] is None and "Приложение обновлено" in texts(at.info)
+
+    at.button(key="refresh_results").click().run()
+    assert not at.exception and len(at.session_state["report"].ranked) == 5
+    at.session_state["works_object"] = 0
+    at.run()
+    assert not at.exception

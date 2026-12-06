@@ -20,7 +20,9 @@
 """
 
 import base64
+import hashlib
 import html
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -28,12 +30,27 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
-from msb import clusters as cl
-from msb import dictionaries as dic
-from msb import report, tables
-from msb.model import CLUSTER_NAMES, ClusterModel
-from msb.ranking import DEFAULT_WEIGHTS, FACTORS, KH_FLOOR, LOW, NOT_RATED, PRIORITY, PRIORITY_MIN, RESERVE, RESERVE_MIN
-from msb.works import CHECK, CONFIDENT, load_rules
+# Версия кода пакета msb и правил. Streamlit Cloud после обновления из GitHub перезапускает app.py,
+# но может оставить в памяти сервера прежние модули msb и прежние кэши: тогда они выгружаются здесь.
+CODE_VERSION = hashlib.sha1(b"".join(
+    p.read_bytes() for p in sorted([*Path(__file__).resolve().parent.glob("msb/*.py"),
+                                    *Path(__file__).resolve().parent.glob("config/*")]) if p.is_file())).hexdigest()[:12]
+if "msb" in sys.modules and getattr(sys.modules["msb"], "CODE_VERSION", None) != CODE_VERSION:
+    for name in [m for m in sys.modules if m == "msb" or m.startswith("msb.")]:
+        del sys.modules[name]
+    st.cache_resource.clear()
+    st.cache_data.clear()
+
+import msb  # noqa: E402
+
+msb.CODE_VERSION = CODE_VERSION
+
+from msb import clusters as cl  # noqa: E402
+from msb import dictionaries as dic  # noqa: E402
+from msb import report, tables  # noqa: E402
+from msb.model import CLUSTER_NAMES, ClusterModel  # noqa: E402
+from msb.ranking import DEFAULT_WEIGHTS, FACTORS, KH_FLOOR, LOW, NOT_RATED, PRIORITY, PRIORITY_MIN, RESERVE, RESERVE_MIN  # noqa: E402
+from msb.works import CHECK, CONFIDENT, load_rules  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -150,6 +167,12 @@ def init_state():
     ss.setdefault("version", 0)  # растёт при каждом изменении списка
     ss.setdefault("report", None)  # последний расчёт (msb.report.Report)
     ss.setdefault("upload_round", 0)  # новый номер даёт пустой загрузчик файла
+    if ss.get("report_code") != CODE_VERSION:  # расчёт сделан прежней версией кода: показывать его нельзя
+        if ss.report is not None:
+            flash("info", "Приложение обновлено. Чтобы получить результаты по новой версии, нажмите «Обновить результаты».")
+        ss.report = None
+        ss.pop("works_object", None)
+        ss.report_code = CODE_VERSION
 
 
 def flash(kind, text):
