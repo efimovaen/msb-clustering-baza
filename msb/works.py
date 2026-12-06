@@ -5,7 +5,9 @@
 2. решения рейтинга: приоритет или резерв (невыгодному объекту работы подбираются как резерву
    и показываются в блоке «если объект вернут в план»);
 3. типа флюида: он уточняет исследования в новых скважинах и порядок пробной эксплуатации.
-Дополнительные условия - сложное строение, низкая уверенность отнесения к кластеру и кластер.
+Дополнительные условия - кластер объекта и низкая уверенность отнесения к кластеру (результаты модели).
+Условия правил строятся только на сведениях, которые есть в данных или в результатах модели: геологические
+характеристики, которых в данных нет (тип залежи по сложности строения, категории запасов), в условия не входят.
 Правила, тексты и ссылки на нормативные документы хранятся в config/works.yaml.
 Контроль разработки, ГТМ и мероприятия по освоению в перечень не входят.
 """
@@ -21,11 +23,15 @@ from .ranking import LOW, NOT_RATED, PRIORITY, RESERVE
 RULES_FILE = Path(__file__).resolve().parent.parent / "config" / "works.yaml"
 
 # Надёжность работы. Уверенная - условие правила опирается только на стадию, решение рейтинга и флюид.
-# Требует проверки - правило использует косвенный признак (сложное строение, близость к границе
-# кластеров, кластер) или стадия объекта неизвестна.
+# Требует проверки - правило использует результат модели (кластер, близость к границе кластеров)
+# или стадия объекта неизвестна.
 CONFIDENT = "уверенная"
 CHECK = "требует проверки"
-INDIRECT = {"complex", "low_confidence", "complex_or_low_confidence", "cluster"}
+INDIRECT = {"low_confidence", "cluster"}
+
+# Допустимые поля правила: условия и свойства работы (описание - в начале config/works.yaml)
+CONDITIONS = {"stage", "status", "verdict", "cluster", "low_confidence"}
+PROPERTIES = {"id", "code", "new_wells", "pilot", "grr_type", "work", "why", "basis"}
 
 DECISION = "решение"
 WORKS = "работы"
@@ -44,23 +50,6 @@ def number(value, digits=0):
     return text.replace(".", ",")
 
 
-def object_tokens(raw_row):
-    """Все компоненты тектонического режима и структурной обстановки объекта."""
-    return set(dic.tokens(raw_row["Tectonic regime"])) | set(dic.tokens(raw_row["Structural setting"]))
-
-
-def complex_structure(raw_row, pred_row, rules):
-    """Признак сложного строения и его описание для обоснования (пустая строка, если строение не сложное)."""
-    spec = rules["complex_structure"]
-    reasons = []
-    found = sorted(object_tokens(raw_row) & set(spec["any_token"]))
-    if found:
-        reasons.append("в описании строения есть " + ", ".join(found))
-    if float(pred_row["NTG"]) < spec["ntg_below"]:
-        reasons.append(f"доля коллектора {number(100 * float(pred_row['NTG']))} %, меньше {number(100 * spec['ntg_below'])} %")
-    return "; ".join(reasons)
-
-
 def document(basis, rules):
     """Ссылка на документ: короткий ключ из works.yaml заменяется полным названием."""
     for key, title in rules["documents"].items():
@@ -73,11 +62,7 @@ def rule_applies(rule, facts):
     for key in ["stage", "status", "verdict", "cluster"]:
         if key in rule and facts[key] not in rule[key]:
             return False
-    if "complex" in rule and rule["complex"] != facts["complex"]:
-        return False
     if rule.get("low_confidence") and not facts["low_confidence"]:
-        return False
-    if rule.get("complex_or_low_confidence") and not (facts["complex"] or facts["low_confidence"]):
         return False
     return True
 
@@ -107,9 +92,11 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
     «Вид ГРР», «Источник» (код правила), «Блок» и «Надёжность».
     Блок «решение» - главный вывод по объекту, «работы» - ГРР, «если объект вернут в план» - ГРР
     для объекта, который сейчас невыгоден.
+    raw_row - исходная строка объекта; условия правил используют только стадию, флюид и результаты модели
+    из pred_row, поэтому исходные значения для подбора не нужны.
     """
     rules = rules or load_rules()
-    raw_row, pred_row = dict(raw_row), dict(pred_row)  # из словаря значения читаются быстрее, чем из строки pandas
+    pred_row = dict(pred_row)  # из словаря значения читаются быстрее, чем из строки pandas
 
     # кластера нет: объясняем, что делать с данными
     if pred_row["Group"] != "Model":
@@ -140,7 +127,6 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
         stage = spec["as"]
         out.append(item(spec["work"], spec["why"].format(status=status), "стадия разработки", DECISION, CONFIDENT))
 
-    complex_reason = complex_structure(raw_row, pred_row, rules)
     margin = pred_row["margin"]
     facts = {
         "stage": stage,
@@ -148,16 +134,12 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
         "verdict": VERDICT_KEY.get(verdict),
         "cluster": pred_row["Cluster"],
         "fluid": pred_row["Fluid"],
-        "complex": bool(complex_reason),
         "low_confidence": pred_row["Confidence"] == "низкая",
     }
-    if not complex_reason and facts["low_confidence"]:
-        complex_reason = "объект находится вблизи границы кластеров"
     values = {
         "status": status,
         "stage": dic.STAGE_GROUP_RU[stage],
         "verdict": RESERVE if verdict == LOW else verdict,  # невыгодному объекту работы подбираются как резерву
-        "complex_reason": complex_reason,
         "margin": number(float(margin), 3) if pd.notna(margin) else "",
         "cluster": pred_row["Cluster"],
     }
@@ -174,14 +156,14 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
     if not found:
         # правила не предусматривают ГРР: для невыгодного объекта - на случай возврата в план
         spec = rules["no_works"]
-        note = "" if facts["complex"] else ", без признаков сложного строения"
-        found.append(item(spec["work"], spec["why"].format(complex_note=note, **values), "правила подбора ГРР",
+        found.append(item(spec["work"], spec["why"].format(**values), "правила подбора ГРР",
                           IF_RETURNED if verdict == LOW else DECISION, CONFIDENT))
     return out + found
 
 
 def check_rules(rules):
-    """Проверка файла правил: каждая работа относится к виду ГРР из нормативного списка и ссылается на документ.
+    """Проверка файла правил: каждая работа относится к виду ГРР из нормативного списка и ссылается на документ,
+    условия правила используют только сведения из данных и результатов модели.
 
     Возвращает список ошибок (пустой, если ошибок нет)."""
     errors = []
@@ -196,6 +178,9 @@ def check_rules(rules):
             errors.append(f"{name}: неизвестная группа стадии")
         if set(rule.get("verdict", [])) - {"priority", "reserve"}:
             errors.append(f"{name}: неизвестное решение рейтинга")
+        unknown = set(rule) - CONDITIONS - PROPERTIES
+        if unknown:
+            errors.append(f"{name}: неизвестные условия {', '.join(sorted(unknown))}")
     return errors
 
 

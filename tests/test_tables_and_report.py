@@ -60,7 +60,8 @@ def test_report(model, example):
     assert rep.summary["Объект"].tolist() == ["Объект 338", "Объект 355", "Объект 400", "Объект 382", "Объект 362"]
     assert rep.summary["Место"].tolist() == ["1", "2", "3", "4", "5"]
     assert len(rep.export) == sum(len(w) for w in rep.works.values())
-    assert set(rep.export["Надёжность"]) == {CONFIDENT, CHECK}
+    # в примере нет объектов вблизи границы кластеров и объектов на стадии эксплуатации: все работы уверенные
+    assert set(rep.export["Надёжность"]) == {CONFIDENT} and CHECK not in set(rep.export["Надёжность"])
     assert rep.version == 3 and rep.weights == DEFAULT_WEIGHTS and rep.cache == {}
     assert report.build(model, example, DEFAULT_WEIGHTS, load_rules()).cache is not rep.cache
 

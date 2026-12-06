@@ -4,7 +4,10 @@
   - каждая предложенная работа относится к виду ГРР из нормативного списка и ссылается на документ;
   - мероприятий по освоению и контролю разработки (ГРП, МУН, кислотные обработки, боковые стволы) нет;
   - скважинные исследования (керн, ГИС, ГДИС, ГКИ, испытание, пробы) предлагаются только в новых скважинах;
-  - работы соответствуют стадии разработки, решению рейтинга и типу флюида.
+  - работы соответствуют стадии разработки, решению рейтинга и типу флюида;
+  - резерву и невыгодным объектам не предлагается бурение новых скважин.
+Условия правил используют только сведения из данных и результатов модели (стадия, решение рейтинга, флюид,
+кластер, уверенность отнесения); признаков, которых в данных нет, в условиях быть не должно.
 """
 
 import re
@@ -14,7 +17,7 @@ import pytest
 
 from msb import report
 from msb.ranking import DEFAULT_WEIGHTS, LOW, NOT_RATED, PRIORITY, RESERVE
-from msb.works import CHECK, CONFIDENT, DECISION, IF_RETURNED, WORKS, check_rules, load_rules, propose
+from msb.works import CHECK, CONFIDENT, DECISION, IF_RETURNED, INDIRECT, WORKS, check_rules, load_rules, propose
 
 from .conftest import ROOT
 
@@ -52,21 +55,29 @@ def test_rules_file_is_valid():
     assert check_rules(RULES) == []
     assert all(r["grr_type"] in RULES["grr_types"] for r in RULES["rules"])
     assert len({r["code"] for r in RULES["rules"]}) == len(RULES["rules"])
+    # бурение новых скважин предлагается только при решении «Приоритет»
+    assert all(r["verdict"] == ["priority"] for r in RULES["rules"] if r.get("new_wells"))
+
+
+def test_rules_use_only_known_conditions():
+    """Условие, которого нет в данных (например, сложное строение), файл правил не пропускает."""
+    broken = {**RULES, "rules": [{**RULES["rules"][0], "complex": True}]}
+    assert check_rules(broken) == ["Р1: неизвестные условия complex"]
 
 
 def test_examples(examples):
     w = examples.works
-    assert codes(w[355]) == ["Р1", "Р4", "Р5", "Р6"]  # разведка, газ, приоритет
-    assert codes(w[400]) == ["Р3"]  # разведка, резерв, сложное строение
-    assert codes(w[338]) == ["В1", "В2", "В3", "В4"]  # в разбуривании, приоритет, сложное строение
-    for i in [362, 382]:  # продолжение разбуривания, невыгоден, строение не сложное
+    assert codes(w[355]) == ["Р1", "Р3", "Р4", "Р5"]  # разведка, газ, приоритет
+    assert codes(w[400]) == ["Р2"]  # разведка, резерв: только переинтерпретация имеющихся данных
+    assert codes(w[338]) == ["В1", "В2", "В3"]  # в разбуривании, приоритет
+    for i in [362, 382]:  # продолжение разбуривания, невыгоден: работы резерва на случай возврата в план
         assert w[i][0]["Работа"].startswith("Не включать")
-        assert codes(w[i]) == [] and w[i][-1]["Работа"] == "ГРР не требуются" and w[i][-1]["Блок"] == IF_RETURNED
+        assert codes(w[i]) == ["В4"] and w[i][-1]["Блок"] == IF_RETURNED
     assert examples.ranked.loc[85, "Verdict"] == NOT_RATED
     assert [x["Работа"] for x in w[85]] == ["ГРР не планируются"]
     # тип флюида меняет исследования в новых скважинах и порядок пробной эксплуатации
     text = {x["Источник"]: x["Работа"] for x in w[355]}
-    assert "газодинамические исследования" in text["правило Р4"] and "по решению недропользователя" in text["правило Р5"]
+    assert "газодинамические исследования" in text["правило Р3"] and "по решению недропользователя" in text["правило Р4"]
     assert "PVT-исследования нефти" in {x["Источник"]: x["Работа"] for x in w[338]}["правило В2"]
 
 
@@ -74,14 +85,12 @@ def test_fluid_studies_only_with_new_wells(model):
     """Исследования флюида выдаются только вместе с бурением новых скважин (газоконденсатный объект 362)."""
     fields = pd.read_csv(ROOT / "data" / "candidates_example.csv", index_col="row_id")
     row = model.predict(fields).loc[362]
-    for verdict in [PRIORITY, RESERVE]:  # строение не сложное: новых скважин нет, исследований тоже
+    for verdict in [RESERVE, LOW]:  # без бурения новых скважин исследований нет
         texts = " ".join(x["Работа"] for x in propose(fields.loc[362], row, RULES, verdict))
         assert not WELL_STUDY.search(texts)
-    near_border = row.copy()
-    near_border["Confidence"] = "низкая"  # недоразведанность: правило В2 добавляет новые скважины
-    items = propose(fields.loc[362], near_border, RULES, PRIORITY)
-    drilling = [x["Работа"] for x in items if x["Источник"] == "правило В2"]
-    assert len(drilling) == 1 and "газоконденсатные исследования" in drilling[0]
+    items = propose(fields.loc[362], row, RULES, PRIORITY)  # приоритет: доразведка с новыми скважинами
+    text = {x["Источник"]: x["Работа"] for x in items}
+    assert "газоконденсатные исследования" in text["правило В2"] and not WELL_STUDY.search(text["правило В3"])
 
 
 def check_object(row, items):
@@ -120,8 +129,9 @@ def check_object(row, items):
             errors.append(f"{code}: не то решение ({row['Verdict']})")
         if (w["Блок"] == IF_RETURNED) != (row["Verdict"] == LOW) or w["Блок"] not in (WORKS, IF_RETURNED):
             errors.append(f"{code}: не тот блок")
-        indirect = bool({"complex", "low_confidence", "complex_or_low_confidence", "cluster"} & set(rule)) \
-            or row["Stage group"] == "unknown"
+        if rule.get("new_wells") and row["Verdict"] != PRIORITY:
+            errors.append(f"{code}: бурение новых скважин не при решении «Приоритет»")
+        indirect = bool(INDIRECT & set(rule)) or row["Stage group"] == "unknown"
         if w["Надёжность"] != (CHECK if indirect else CONFIDENT):
             errors.append(f"{code}: неверная надёжность")
     if row["Verdict"] == LOW and not items[0]["Работа"].startswith("Не включать") \
