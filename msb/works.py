@@ -6,9 +6,8 @@
    и показываются в блоке «если объект вернут в план»);
 3. типа флюида: он уточняет исследования в новых скважинах и порядок пробной эксплуатации.
 Дополнительные условия - кластер объекта и низкая уверенность отнесения к кластеру (результаты модели).
-Условия правил строятся только на сведениях, которые есть в данных или в результатах модели: геологические
-характеристики, которых в данных нет (тип залежи по сложности строения, категории запасов), в условия не входят.
-Правила, тексты и ссылки на нормативные документы хранятся в config/works.yaml.
+Условия правил строятся только на сведениях, которые есть в данных или в результатах модели.
+Правила и тексты хранятся в config/works.yaml.
 Контроль разработки, ГТМ и мероприятия по освоению в перечень не входят.
 """
 
@@ -31,7 +30,7 @@ INDIRECT = {"low_confidence", "cluster"}
 
 # Допустимые поля правила: условия и свойства работы (описание - в начале config/works.yaml)
 CONDITIONS = {"stage", "status", "verdict", "cluster", "low_confidence"}
-PROPERTIES = {"id", "code", "new_wells", "pilot", "grr_type", "work", "why", "basis"}
+PROPERTIES = {"id", "code", "new_wells", "pilot", "work", "why"}
 
 DECISION = "решение"
 WORKS = "работы"
@@ -48,13 +47,6 @@ def number(value, digits=0):
     """Число по-русски: пробел между разрядами, запятая перед дробной частью."""
     text = f"{value:,.{digits}f}".replace(",", " ")
     return text.replace(".", ",")
-
-
-def document(basis, rules):
-    """Ссылка на документ: короткий ключ из works.yaml заменяется полным названием."""
-    for key, title in rules["documents"].items():
-        basis = basis.replace(f"{key},", f"{title},")
-    return basis
 
 
 def rule_applies(rule, facts):
@@ -80,16 +72,14 @@ def work_text(rule, facts, rules):
     return text
 
 
-def item(work, why, source, block, reliability, basis="", grr_type=""):
-    return {"Работа": work, "Обоснование": why, "Основание": basis, "Вид ГРР": grr_type, "Источник": source,
-            "Блок": block, "Надёжность": reliability}
+def item(work, why, source, block, reliability):
+    return {"Работа": work, "Обоснование": why, "Источник": source, "Блок": block, "Надёжность": reliability}
 
 
 def propose(raw_row, pred_row, rules=None, verdict=None):
     """Перечень ГРР для одного объекта.
 
-    Каждая работа - словарь с полями «Работа», «Обоснование», «Основание» (пункт нормативного документа),
-    «Вид ГРР», «Источник» (код правила), «Блок» и «Надёжность».
+    Каждая работа - словарь с полями «Работа», «Обоснование», «Источник» (код правила), «Блок» и «Надёжность».
     Блок «решение» - главный вывод по объекту, «работы» - ГРР, «если объект вернут в план» - ГРР
     для объекта, который сейчас невыгоден.
     raw_row - исходная строка объекта; условия правил используют только стадию, флюид и результаты модели
@@ -110,8 +100,7 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
 
     if group == "retired":
         spec = rules["retired"]
-        return [item(spec["work"], spec["why"].format(status=status), "стадия разработки", DECISION, CONFIDENT,
-                     document(spec["basis"], rules))]
+        return [item(spec["work"], spec["why"].format(status=status), "стадия разработки", DECISION, CONFIDENT)]
 
     if pred_row["Warnings"]:
         out.append(item("Уточнить исходные данные", "; ".join(pred_row["Warnings"]) + ".", "проверка данных",
@@ -151,8 +140,7 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
             continue
         indirect = bool(INDIRECT & set(rule)) or group == "unknown"
         found.append(item(work_text(rule, facts, rules), rule["why"].format(**values),
-                          f"правило {rule['code']}", block, CHECK if indirect else CONFIDENT,
-                          document(rule["basis"], rules), rule["grr_type"]))
+                          f"правило {rule['code']}", block, CHECK if indirect else CONFIDENT))
     if not found:
         # правила не предусматривают ГРР: для невыгодного объекта - на случай возврата в план
         spec = rules["no_works"]
@@ -162,18 +150,16 @@ def propose(raw_row, pred_row, rules=None, verdict=None):
 
 
 def check_rules(rules):
-    """Проверка файла правил: каждая работа относится к виду ГРР из нормативного списка и ссылается на документ,
-    условия правила используют только сведения из данных и результатов модели.
+    """Проверка файла правил: у каждой работы есть текст и обоснование, условия правила используют только
+    сведения из данных и результатов модели.
 
     Возвращает список ошибок (пустой, если ошибок нет)."""
     errors = []
     allowed_stages = {"exploration", "commissioning", "production", "final"}
     for rule in rules["rules"]:
         name = rule.get("code", rule.get("id"))
-        if rule.get("grr_type") not in rules["grr_types"]:
-            errors.append(f"{name}: вид работ «{rule.get('grr_type')}» не входит в список ГРР")
-        if not rule.get("basis") or not rule.get("work") or not rule.get("why"):
-            errors.append(f"{name}: нет текста работы, обоснования или ссылки на документ")
+        if not rule.get("work") or not rule.get("why"):
+            errors.append(f"{name}: нет текста работы или обоснования")
         if set(rule.get("stage", [])) - allowed_stages:
             errors.append(f"{name}: неизвестная группа стадии")
         if set(rule.get("verdict", [])) - {"priority", "reserve"}:

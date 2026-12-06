@@ -1,7 +1,7 @@
 """Подбор ГРР: примеры, проверка файла правил и проверка на тестовой выборке.
 
 На тестовой выборке проверяется, что
-  - каждая предложенная работа относится к виду ГРР из нормативного списка и ссылается на документ;
+  - у каждой предложенной работы есть обоснование, ссылок на пункты нормативных документов в текстах нет;
   - мероприятий по освоению и контролю разработки (ГРП, МУН, кислотные обработки, боковые стволы) нет;
   - скважинные исследования (керн, ГИС, ГДИС, ГКИ, испытание, пробы) предлагаются только в новых скважинах;
   - работы соответствуют стадии разработки, решению рейтинга и типу флюида;
@@ -27,6 +27,7 @@ NEW_WELLS = {code for code, r in BY_CODE.items() if r.get("new_wells")}
 STAGE_OF = {"Р": {"exploration", "unknown"}, "В": {"commissioning"}, "Э": {"production", "shut_in"}, "З": {"final"}}
 NOT_GRR = re.compile(r"ГРП|гидроразрыв|кислотн|МУН|увеличения отдачи|боков|ГТМ|геолого-технич|сайклинг|инфраструктур",
                      re.IGNORECASE)
+NPA = re.compile(r"\bп\. ?\d|приказ|распоряжени|Правила разработки|Классификаци|№")
 WELL_STUDY = re.compile(r"керн|ГИС|ГДИС|ГКИ|испытани|проб газа|глубинных проб|газодинамическ|газоконденсатные исследования")
 FLUID_MARK = {"OIL": "PVT-исследования нефти", "GAS": "газодинамические исследования",
               "GAS-CONDENSATE": "газоконденсатные исследования"}
@@ -53,7 +54,6 @@ def test_report(model):
 
 def test_rules_file_is_valid():
     assert check_rules(RULES) == []
-    assert all(r["grr_type"] in RULES["grr_types"] for r in RULES["rules"])
     assert len({r["code"] for r in RULES["rules"]}) == len(RULES["rules"])
     # бурение новых скважин предлагается только при решении «Приоритет»
     assert all(r["verdict"] == ["priority"] for r in RULES["rules"] if r.get("new_wells"))
@@ -115,8 +115,8 @@ def check_object(row, items):
             continue
         code = w["Источник"].split()[-1]
         rule = BY_CODE[code]
-        if w["Вид ГРР"] not in RULES["grr_types"] or not w["Основание"]:
-            errors.append(f"{code}: нет вида ГРР или документа")
+        if not w["Обоснование"] or NPA.search(text + " " + w["Обоснование"]):
+            errors.append(f"{code}: нет обоснования или есть ссылка на документ")
         if WELL_STUDY.search(text) and code not in NEW_WELLS:
             errors.append(f"{code}: скважинные исследования без новых скважин")
         if code in NEW_WELLS and FLUID_MARK[row["Fluid"]] not in text:
